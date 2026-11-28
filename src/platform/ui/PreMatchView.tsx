@@ -103,24 +103,28 @@ export function PreMatchView<TRules extends Record<string, unknown>>({
   onStartMatch,
   onStartTraining,
 }: PreMatchViewProps<TRules>) {
-  const isBrawl = gameMode === 'brawl';
+  const isSinglePlayerOnly = game.maxPlayers === 1;
+  const isBrawl = !isSinglePlayerOnly && gameMode === 'brawl';
   const arenaValidation = validateArenaSeats(arenaSeats);
 
-  const humanSlotIds = isBrawl
+  const visibleProfiles = isSinglePlayerOnly ? profiles.slice(0, 1) : profiles;
+  const humanSlotIds = isSinglePlayerOnly
+    ? visibleProfiles.map((p) => p.slotId)
+    : isBrawl
     ? arenaSeats
         .filter((s) => s.controller === 'human')
         .slice(0, 2)
         .map((_, idx) => (idx === 0 ? 'p1' : 'p2'))
-    : profiles
+    : visibleProfiles
         .filter((p) => resolveSlotController(p.slotId, gameMode, singleMatchup) === 'human')
         .map((p) => p.slotId);
 
   const nameHasError = isBrawl
     ? Object.keys(arenaValidation.nameErrors).length > 0
-    : profiles.some((p) => validatePlayerName(p.name) !== null);
+    : visibleProfiles.some((p) => validatePlayerName(p.name) !== null);
   const colorHasError = isBrawl
     ? Object.keys(arenaValidation.colorErrors).length > 0
-    : Object.keys(validatePlayerColors(profiles)).length > 0;
+    : !isSinglePlayerOnly && Object.keys(validatePlayerColors(visibleProfiles)).length > 0;
   const bindingRes = validateBindings(humanSlotIds, game.actions, bindingsBySlot);
   const ruleHasError = ruleIssues.some((i) => i.severity === 'error');
 
@@ -134,7 +138,9 @@ export function PreMatchView<TRules extends Record<string, unknown>>({
   if (!bindingRes.valid) blockerReasons.push('存在按键冲突');
   if (ruleHasError) blockerReasons.push('规则参数存在错误');
 
-  const startButtonLabel = isBrawl
+  const startButtonLabel = isSinglePlayerOnly
+    ? '开始闯关'
+    : isBrawl
     ? `开始 ${arenaSeats.length} 席乱斗`
     : gameMode === 'single' && singleMatchup === 'ai_vs_ai'
     ? '开始 AI 观战'
@@ -197,11 +203,13 @@ export function PreMatchView<TRules extends Record<string, unknown>>({
               </Button>
             )}
 
-            <ModeTabs
-              gameMode={gameMode}
-              onChange={onGameModeChange}
-              testIdPrefix="prematch"
-            />
+            {!isSinglePlayerOnly && (
+              <ModeTabs
+                gameMode={gameMode}
+                onChange={onGameModeChange}
+                testIdPrefix="prematch"
+              />
+            )}
 
             <Button
               variant="primary"
@@ -261,10 +269,10 @@ export function PreMatchView<TRules extends Record<string, unknown>>({
               />
             ) : (
               <PlayerSetupPanel
-                profiles={profiles}
+                profiles={visibleProfiles}
                 actions={resolveActionsForControlMode(game.actions, rules.controlMode)}
                 bindingsBySlot={bindingsBySlot}
-                gameMode={gameMode}
+                gameMode={isSinglePlayerOnly ? 'multi' : gameMode}
                 singleMatchup={singleMatchup}
                 onSingleMatchupChange={onSingleMatchupChange}
                 botModels={game.botModels}
@@ -342,10 +350,10 @@ export function PreMatchView<TRules extends Record<string, unknown>>({
                 </span>
                 <div className="min-w-0">
                   <div className="text-xs font-bold text-[var(--foreground)] truncate">
-                    道具池与高级参数
+                    {isSinglePlayerOnly ? '快捷键与外观设置' : '道具池与高级参数'}
                   </div>
                   <div className="text-[11px] text-[var(--muted)] truncate">
-                    道具军械 · 弹道 · 手感
+                    {isSinglePlayerOnly ? '道具快捷键 · 主题配色 · 数据管理' : '道具军械 · 弹道 · 手感'}
                   </div>
                 </div>
               </div>

@@ -264,9 +264,26 @@ export function SettingsView<TRules extends Record<string, unknown>>({
         })
       : selectedGame.actions;
 
-  const isBrawl = gameMode === 'brawl';
+  const isSinglePlayerOnly = selectedGame.maxPlayers === 1;
+  const visibleCategories = useMemo(
+    () =>
+      isSinglePlayerOnly
+        ? SETTINGS_CATEGORIES.filter((c) =>
+            ['basic', 'controls', 'appearance', 'data'].includes(c.id)
+          )
+        : SETTINGS_CATEGORIES,
+    [isSinglePlayerOnly]
+  );
+
+  const effectiveCategory = visibleCategories.some((c) => c.id === activeCategory)
+    ? activeCategory
+    : 'basic';
+
+  const isBrawl = !isSinglePlayerOnly && gameMode === 'brawl';
   const brawlHumanCount = arenaSeats.filter((s) => s.controller === 'human').length;
-  const humanProfiles = isBrawl
+  const humanProfiles = isSinglePlayerOnly
+    ? profiles.slice(0, 1)
+    : isBrawl
     ? profiles.slice(0, Math.min(2, brawlHumanCount))
     : profiles.filter(
         (p) => resolveSlotController(p.slotId, gameMode, singleMatchup) === 'human'
@@ -283,26 +300,31 @@ export function SettingsView<TRules extends Record<string, unknown>>({
       if (issue.severity !== 'error') continue;
       const g = fieldToGroup.get(issue.field);
       if (!g) continue;
-      const cat = SETTINGS_CATEGORIES.find((c) => c.ruleGroups?.includes(g));
+      const cat = visibleCategories.find((c) => c.ruleGroups?.includes(g));
       if (cat) counts.set(cat.id, (counts.get(cat.id) ?? 0) + 1);
     }
     return counts;
-  }, [ruleIssues, selectedGame.ruleFields]);
+  }, [ruleIssues, selectedGame.ruleFields, visibleCategories]);
 
   const currentCategoryMeta =
-    SETTINGS_CATEGORIES.find((c) => c.id === activeCategory) ?? SETTINGS_CATEGORIES[0];
+    visibleCategories.find((c) => c.id === effectiveCategory) ?? visibleCategories[0];
 
   const handleSelectCategory = (nextId: SettingsCategoryId) => {
-    if (nextId === activeCategory) return;
-    const prevIdx = SETTINGS_CATEGORIES.findIndex((c) => c.id === activeCategory);
-    const nextIdx = SETTINGS_CATEGORIES.findIndex((c) => c.id === nextId);
+    if (nextId === effectiveCategory) return;
+    const prevIdx = visibleCategories.findIndex((c) => c.id === effectiveCategory);
+    const nextIdx = visibleCategories.findIndex((c) => c.id === nextId);
     setNavDirection(nextIdx >= prevIdx ? 1 : -1);
     setActiveCategory(nextId);
     workspaceRef.current?.scrollTo({ top: 0, behavior: 'auto' });
   };
 
-  const shortModeLabel =
-    gameMode === 'single' ? '单人模式' : gameMode === 'brawl' ? 'AI乱斗' : '多人模式';
+  const shortModeLabel = isSinglePlayerOnly
+    ? '单人益智'
+    : gameMode === 'single'
+    ? '单人模式'
+    : gameMode === 'brawl'
+    ? 'AI乱斗'
+    : '多人模式';
 
   const botModels = selectedGame.botModels ?? [];
 
@@ -351,9 +373,9 @@ export function SettingsView<TRules extends Record<string, unknown>>({
           </div>
 
           <nav className="flex-1 min-h-0 overflow-y-auto p-2.5 space-y-1">
-            {SETTINGS_CATEGORIES.map((cat) => {
+            {visibleCategories.map((cat) => {
               const Icon = cat.icon;
-              const active = cat.id === activeCategory;
+              const active = cat.id === effectiveCategory;
               const errCount = errorCountByCategory.get(cat.id) ?? 0;
               return (
                 <button
@@ -472,12 +494,14 @@ export function SettingsView<TRules extends Record<string, unknown>>({
                 </Button>
               )}
 
-              <ModeTabs
-                gameMode={gameMode}
-                onChange={onGameModeChange}
-                testIdPrefix="settings"
-                compact={isCompactViewport}
-              />
+              {!isSinglePlayerOnly && (
+                <ModeTabs
+                  gameMode={gameMode}
+                  onChange={onGameModeChange}
+                  testIdPrefix="settings"
+                  compact={isCompactViewport}
+                />
+              )}
             </div>
           </div>
 
@@ -487,9 +511,9 @@ export function SettingsView<TRules extends Record<string, unknown>>({
               aria-label="移动端设置分类"
               className="mt-2 -mx-1 px-1 flex items-center gap-1.5 overflow-x-auto pb-0.5"
             >
-              {SETTINGS_CATEGORIES.map((cat) => {
+              {visibleCategories.map((cat) => {
                 const Icon = cat.icon;
-                const active = cat.id === activeCategory;
+                const active = cat.id === effectiveCategory;
                 const errCount = errorCountByCategory.get(cat.id) ?? 0;
                 return (
                   <button
@@ -545,15 +569,15 @@ export function SettingsView<TRules extends Record<string, unknown>>({
 
             <AnimatePresence mode="wait" initial={false}>
               <motion.div
-                key={activeCategory}
-                data-testid={`settings-panel-${activeCategory}`}
+                key={effectiveCategory}
+                data-testid={`settings-panel-${effectiveCategory}`}
                 initial={{ opacity: 0, y: navDirection * 10 }}
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -navDirection * 6 }}
                 transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
               >
                 {/* 1. 基础：3列紧凑赛制步进卡 + 双列玩家/AI战备卡或乱斗编队 */}
-                {activeCategory === 'basic' && (
+                {effectiveCategory === 'basic' && (
                   <div className="space-y-5">
                     <RulesForm
                       game={selectedGame}
@@ -592,10 +616,10 @@ export function SettingsView<TRules extends Record<string, unknown>>({
                       />
                     ) : (
                       <PlayerSetupPanel
-                        profiles={profiles}
+                        profiles={isSinglePlayerOnly ? profiles.slice(0, 1) : profiles}
                         actions={mappedActions}
                         bindingsBySlot={bindingsBySlot}
-                        gameMode={gameMode}
+                        gameMode={isSinglePlayerOnly ? 'multi' : gameMode}
                         singleMatchup={singleMatchup}
                         onSingleMatchupChange={onSingleMatchupChange}
                         botModels={selectedGame.botModels}
@@ -617,7 +641,7 @@ export function SettingsView<TRules extends Record<string, unknown>>({
                 )}
 
                 {/* 2. 地图：3列步进器（宽/高/环路）+ 地图码 + 药丸出生切换 */}
-                {activeCategory === 'map' && (
+                {effectiveCategory === 'map' && (
                   <RulesForm
                     game={selectedGame}
                     rules={rules}
@@ -638,7 +662,7 @@ export function SettingsView<TRules extends Record<string, unknown>>({
                 )}
 
                 {/* 3. 操控：药丸转向切换 + 紧凑触控参数 + 视觉键盘 */}
-                {activeCategory === 'controls' && (
+                {effectiveCategory === 'controls' && (
                   <div className="space-y-4">
                     <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
                       {typeof rules.controlMode === 'string' && (
@@ -844,7 +868,7 @@ export function SettingsView<TRules extends Record<string, unknown>>({
                 )}
 
                 {/* 4. 画面：药丸主题切换 + 紧凑强调色卡 + 双列音效/调试 */}
-                {activeCategory === 'appearance' && (
+                {effectiveCategory === 'appearance' && (
                   <div className="space-y-4">
                     {/* 主题与强调色统一视觉卡 */}
                     <section className="bg-[var(--surface)] border border-[var(--border)] rounded-2xl p-4 space-y-4">

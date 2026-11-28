@@ -227,8 +227,11 @@ export function PlayerSetupPanel({
     };
   }, [capturing, isControlledCapture, onBindingChange, onCapturingTargetChange]);
 
+  const isSoloOnly = profiles.length === 1;
   const panelTitle = keybindingsOnly
     ? '键盘按键绑定'
+    : isSoloOnly
+    ? '玩家配置'
     : gameMode === 'single'
     ? '对战阵容'
     : '双人战备';

@@ -1,24 +1,37 @@
-import { useEffect, useRef, useState } from 'react';
-import { ArrowUp, Bomb, Crosshair, Footprints, Hand, Repeat, Rocket, Sword } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ArrowDownToLine,
+  ArrowUp,
+  Bomb,
+  Crosshair,
+  Footprints,
+  Hand,
+  Repeat,
+  Rocket,
+  Sword,
+} from 'lucide-react';
 import { useMobileViewport } from '../mobile/MobileViewportContext';
+import { computeFanArcCluster } from '../mobile/orientationLogic';
+
+export type StickmanVirtualActionId = 'attack' | 'kick' | 'jump' | 'swap' | 'aimDown';
 
 interface VirtualGamepadAbxyProps {
   /** 主操控玩家涂装色 */
   playerColorHex?: string;
-  /** 当前手持武器类型（sword / pistol / rocket / null） */
+  /** 当前手持武器类型（sword / pistol / shotgun / rocket / grenade / null） */
   weaponKind?: string | null;
   /** 当前手持武器简短标签（例如 长剑 / 手枪 / 火箭筒） */
   weaponLabel?: string;
   /** 当前武器剩余耐久或弹药 */
   weaponCount?: number;
-  /** 附近可拾取/替换武器提示文案（非空时高亮 B 换武器键） */
+  /** 附近可拾取/替换武器提示文案（非空时高亮换武键） */
   nearbyPickupLabel?: string | null;
   /** 控件整体透明度百分比（10 ~ 80） */
   opacityPercent: number;
   /** 左侧 360° 摇杆回调 */
   onMoveStickChange: (x: number, y: number, magnitude: number) => void;
-  /** 右侧 ABXY 动作按下/抬起回调 */
-  onActionChange: (actionId: 'attack' | 'kick' | 'jump' | 'swap', pressed: boolean) => void;
+  /** 右侧扇形技能轮盘动作按下/抬起回调 */
+  onActionChange: (actionId: StickmanVirtualActionId, pressed: boolean) => void;
 }
 
 interface StickVisual {
@@ -32,19 +45,22 @@ interface StickVisual {
 }
 
 const DEADZONE_RATIO = 0.16;
-
-type AbxyActionId = 'attack' | 'kick' | 'jump' | 'swap';
+const SKILL_ARC_ORDER: readonly StickmanVirtualActionId[] = [
+  'aimDown',
+  'jump',
+  'kick',
+  'swap',
+];
 
 /**
- * 火柴人决斗专属手柄虚拟按键层（左 360° 浮动摇杆 + 右 ABXY 菱形四键）：
- * - 左 X（attack）：空手出拳 / 持武器挥砍或射击
- * - 上 Y（kick）：高位飞踢击飞
- * - 下 A（jump）：跳跃 / 二段跳（摇杆向下 + A 可穿短平台）
- * - 右 B（swap）：拾取 / 换武器（靠近新武器时脉冲高亮）
- * - 同时支持触屏多指与桌面鼠标点击体验
+ * 王者荣耀风格格斗虚拟操控层（星渊火柴人决斗）：
+ * - 左半区：360° 浮动模拟摇杆（移动 + 8 向瞄准）
+ * - 右下角：主攻/武器大圆键锚定拇指自然落点，环绕左上方呈 MOBA 扇形弧排布 4 枚 >=48px 技能键：
+ *   下蹲（aimDown，长按躲拳/穿台） / 跳跃（jump） / 飞踢（kick） / 换武·血包（swap）
+ * - 零 backdrop-blur（确保 Canvas2D 60fps 流畅渲染），支持手机多指与桌面鼠标点击预览
  */
 export function VirtualGamepadAbxy({
-  playerColorHex = '#D9432B',
+  playerColorHex = '#F5A524',
   weaponKind = null,
   weaponLabel,
   weaponCount,
@@ -56,22 +72,25 @@ export function VirtualGamepadAbxy({
   const { isPortraitRotated, physicalWidth, logicalHeight, toLogicalPoint } =
     useMobileViewport();
 
-  const isCompact = logicalHeight < 420;
-  const outerRadius = isCompact ? 46 : 56;
+  const isCompact = logicalHeight > 0 && logicalHeight < 420;
+  const outerRadius = isCompact ? 48 : 58;
   const knobRadius = isCompact ? 19 : 23;
   const maxTravel = outerRadius - knobRadius * 0.35;
-  const btnSize = isCompact ? 54 : 62;
-  const diamondRadius = isCompact ? 50 : 58;
-  const padSize = diamondRadius * 2 + btnSize + 12;
+
+  const arcLayout = useMemo(
+    () => computeFanArcCluster(SKILL_ARC_ORDER, isCompact),
+    [isCompact]
+  );
 
   const zoneRef = useRef<HTMLDivElement | null>(null);
   const stickPointerIdRef = useRef<number | null>(null);
   const stickCenterRef = useRef<{ x: number; y: number }>({ x: 86, y: 120 });
-  const btnPointersRef = useRef<Record<AbxyActionId, number | null>>({
+  const btnPointersRef = useRef<Record<StickmanVirtualActionId, number | null>>({
     attack: null,
     kick: null,
     jump: null,
     swap: null,
+    aimDown: null,
   });
 
   const [stickVisual, setStickVisual] = useState<StickVisual>({
@@ -83,11 +102,12 @@ export function VirtualGamepadAbxy({
     angleRad: 0,
     magnitude: 0,
   });
-  const [pressedMap, setPressedMap] = useState<Record<AbxyActionId, boolean>>({
+  const [pressedMap, setPressedMap] = useState<Record<StickmanVirtualActionId, boolean>>({
     attack: false,
     kick: false,
     jump: false,
     swap: false,
+    aimDown: false,
   });
 
   const onMoveRef = useRef(onMoveStickChange);
@@ -102,6 +122,7 @@ export function VirtualGamepadAbxy({
       onActionRef.current('kick', false);
       onActionRef.current('jump', false);
       onActionRef.current('swap', false);
+      onActionRef.current('aimDown', false);
     };
   }, []);
 
@@ -179,7 +200,7 @@ export function VirtualGamepadAbxy({
     try {
       e.currentTarget.setPointerCapture(e.pointerId);
     } catch {
-      // ignore synthetic pointer events
+      // ignore synthetic events
     }
     stickPointerIdRef.current = e.pointerId;
 
@@ -222,14 +243,14 @@ export function VirtualGamepadAbxy({
     resetStick();
   };
 
-  const bindActionButton = (actionId: AbxyActionId) => ({
+  const bindActionButton = (actionId: StickmanVirtualActionId) => ({
     onPointerDown: (e: React.PointerEvent<HTMLButtonElement>) => {
       if (btnPointersRef.current[actionId] !== null) return;
       e.preventDefault();
       try {
         e.currentTarget.setPointerCapture(e.pointerId);
       } catch {
-        // ignore synthetic pointer events
+        // ignore synthetic events
       }
       btnPointersRef.current[actionId] = e.pointerId;
       setPressedMap((prev) => ({ ...prev, [actionId]: true }));
@@ -265,8 +286,7 @@ export function VirtualGamepadAbxy({
     onContextMenu: (e: React.MouseEvent) => e.preventDefault(),
   });
 
-  const baseOpacity = Math.max(0.2, Math.min(0.92, opacityPercent / 100));
-  const center = padSize / 2;
+  const baseOpacity = Math.max(0.22, Math.min(0.92, opacityPercent / 100));
 
   const attackLabel =
     weaponKind === 'sword'
@@ -279,7 +299,7 @@ export function VirtualGamepadAbxy({
       ? '发射'
       : weaponKind === 'grenade'
       ? '投雷'
-      : '拳';
+      : '普攻';
 
   const AttackIcon =
     weaponKind === 'sword'
@@ -292,66 +312,51 @@ export function VirtualGamepadAbxy({
       ? Bomb
       : Hand;
 
-  const buttons: Array<{
-    actionId: AbxyActionId;
-    letter: string;
-    label: string;
-    cx: number;
-    cy: number;
-    color: string;
-    icon: React.ReactNode;
-    badge?: string;
-    pulse?: boolean;
-  }> = [
+  const skillMeta: Record<
+    Exclude<StickmanVirtualActionId, 'attack'>,
     {
-      actionId: 'attack',
-      letter: 'X',
-      label: attackLabel,
-      cx: center - diamondRadius,
-      cy: center,
-      color: playerColorHex,
-      icon: <AttackIcon className="w-4 h-4" strokeWidth={2.4} aria-hidden="true" />,
-      badge:
-        weaponKind && weaponCount !== undefined
-          ? `${weaponCount}`
-          : undefined,
+      label: string;
+      ringColor: string;
+      iconColor: string;
+      icon: React.ReactNode;
+      highlight?: boolean;
+    }
+  > = {
+    aimDown: {
+      label: '下蹲',
+      ringColor: '#94A3B8',
+      iconColor: '#E2E8F0',
+      icon: <ArrowDownToLine className="w-4 h-4" strokeWidth={2.4} aria-hidden="true" />,
     },
-    {
-      actionId: 'kick',
-      letter: 'Y',
-      label: '腿',
-      cx: center,
-      cy: center - diamondRadius,
-      color: '#D97706',
-      icon: <Footprints className="w-4 h-4" strokeWidth={2.4} aria-hidden="true" />,
-    },
-    {
-      actionId: 'jump',
-      letter: 'A',
-      label: '跳',
-      cx: center,
-      cy: center + diamondRadius,
-      color: '#0284C7',
+    jump: {
+      label: '跳跃',
+      ringColor: '#38BDF8',
+      iconColor: '#7DD3FC',
       icon: <ArrowUp className="w-4 h-4" strokeWidth={2.6} aria-hidden="true" />,
     },
-    {
-      actionId: 'swap',
-      letter: 'B',
-      label: nearbyPickupLabel?.startsWith('使用') ? '血包' : '换武',
-      cx: center + diamondRadius,
-      cy: center,
-      color: nearbyPickupLabel ? '#10B981' : '#475569',
-      icon: <Repeat className="w-4 h-4" strokeWidth={2.4} aria-hidden="true" />,
-      pulse: Boolean(nearbyPickupLabel),
+    kick: {
+      label: '飞踢',
+      ringColor: '#F59E0B',
+      iconColor: '#FCD34D',
+      icon: <Footprints className="w-4 h-4" strokeWidth={2.4} aria-hidden="true" />,
     },
-  ];
+    swap: {
+      label: nearbyPickupLabel?.startsWith('使用') ? '血包' : '换武',
+      ringColor: nearbyPickupLabel ? '#10B981' : '#64748B',
+      iconColor: nearbyPickupLabel ? '#6EE7B7' : '#CBD5E1',
+      icon: <Repeat className="w-4 h-4" strokeWidth={2.4} aria-hidden="true" />,
+      highlight: Boolean(nearbyPickupLabel),
+    },
+  };
+
+  const attackActive = pressedMap.attack;
 
   return (
     <div
       data-testid="virtual-gamepad-abxy"
       className="pointer-events-none absolute inset-0 z-30 touch-game-surface select-none"
     >
-      {/* 左半区：360° 摇杆热区（移动 + 8 向瞄准） */}
+      {/* 左半区：360° 浮动摇杆热区 */}
       <div
         ref={zoneRef}
         data-testid="abxy-joystick-zone"
@@ -363,32 +368,32 @@ export function VirtualGamepadAbxy({
         onContextMenu={(e) => e.preventDefault()}
         className="pointer-events-auto absolute left-0 top-12 bottom-0 w-[44%] touch-game-surface"
       >
-        {/* 静止参考底座 */}
         {!stickVisual.active && (
           <div
             style={{
               width: outerRadius * 2,
               height: outerRadius * 2,
-              left: isCompact ? 18 : 28,
-              bottom: isCompact ? 24 : 30,
+              left: isCompact ? 20 : 30,
+              bottom: isCompact ? 22 : 28,
               opacity: baseOpacity,
+              backgroundColor: 'rgba(11, 13, 18, 0.56)',
             }}
-            className="pointer-events-none absolute rounded-full border-2 border-dashed border-[#1C2127]/70 dark:border-white/55 bg-[#FAF8F4]/65 dark:bg-[#0F172A]/65 flex items-center justify-center shadow-md"
+            className="pointer-events-none absolute rounded-full border-2 border-white/25 flex items-center justify-center shadow-[0_8px_24px_rgba(0,0,0,0.45)]"
           >
-            {/* 8 向刻度点 */}
-            <div className="absolute inset-2 rounded-full border border-[#1C2127]/15 dark:border-white/15" />
+            <div className="absolute inset-2.5 rounded-full border border-white/12" />
             <div
-              style={{ width: knobRadius * 1.7, height: knobRadius * 1.7 }}
-              className="rounded-full border-2 border-[#1C2127]/80 dark:border-white/75 bg-white/90 dark:bg-slate-800/90 flex items-center justify-center"
+              style={{
+                width: knobRadius * 1.75,
+                height: knobRadius * 1.75,
+                backgroundColor: 'rgba(28, 34, 48, 0.88)',
+              }}
+              className="rounded-full border-2 border-white/40 flex items-center justify-center"
             >
-              <span className="text-[9px] font-bold text-[#1C2127] dark:text-white/90">
-                摇杆
-              </span>
+              <span className="w-2.5 h-2.5 rounded-full bg-white/75" />
             </div>
           </div>
         )}
 
-        {/* 激活态浮动摇杆 */}
         {stickVisual.active && (
           <div
             style={{
@@ -396,16 +401,17 @@ export function VirtualGamepadAbxy({
               height: outerRadius * 2,
               left: stickVisual.baseX - outerRadius,
               top: stickVisual.baseY - outerRadius,
-              opacity: Math.min(0.96, baseOpacity + 0.16),
+              opacity: Math.min(0.95, baseOpacity + 0.18),
+              backgroundColor: 'rgba(11, 13, 18, 0.68)',
             }}
-            className="pointer-events-none absolute rounded-full border-2 border-[#1C2127]/85 dark:border-white/75 bg-[#FAF8F4]/78 dark:bg-[#0F172A]/75 shadow-lg"
+            className="pointer-events-none absolute rounded-full border-2 border-white/40 shadow-[0_10px_28px_rgba(0,0,0,0.55)]"
           >
             <div
               style={{
                 width: maxTravel * DEADZONE_RATIO * 2,
                 height: maxTravel * DEADZONE_RATIO * 2,
               }}
-              className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full border border-[#1C2127]/25 dark:border-white/25"
+              className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full border border-white/18"
             />
             {stickVisual.magnitude > 0 && (
               <div
@@ -415,8 +421,8 @@ export function VirtualGamepadAbxy({
                 className="absolute left-1/2 top-1/2 w-full h-full pointer-events-none"
               >
                 <div
-                  style={{ backgroundColor: playerColorHex }}
-                  className="absolute right-[-3px] top-1/2 -translate-y-1/2 w-2.5 h-2.5 rotate-45 rounded-[2px] border border-[#1C2127]"
+                  style={{ backgroundColor: '#38BDF8' }}
+                  className="absolute right-[-4px] top-1/2 -translate-y-1/2 w-3 h-3 rotate-45 rounded-[2px] border border-[#0B0D12]"
                 />
               </div>
             )}
@@ -427,81 +433,124 @@ export function VirtualGamepadAbxy({
                 transform: `translate(${outerRadius - knobRadius + stickVisual.knobDx}px, ${
                   outerRadius - knobRadius + stickVisual.knobDy
                 }px)`,
-                backgroundColor: stickVisual.magnitude > 0 ? playerColorHex : '#262D35',
+                backgroundColor: stickVisual.magnitude > 0 ? playerColorHex : '#1E2433',
               }}
-              className="absolute left-0 top-0 rounded-full border-2 border-[#1C2127] dark:border-white/85 shadow-md flex items-center justify-center"
+              className="absolute left-0 top-0 rounded-full border-2 border-white/80 shadow-lg flex items-center justify-center"
             >
-              <span className="w-2.5 h-2.5 rounded-full bg-white/85" />
+              <span className="w-2.5 h-2.5 rounded-full bg-white/90" />
             </div>
           </div>
         )}
       </div>
 
-      {/* 右下区：ABXY 菱形四键（左拳 / 上腿 / 下跳 / 右换武器） */}
+      {/* 右下区：王者荣耀风格 4+1 扇形技能轮盘 */}
       <div
         style={{
-          width: padSize,
-          height: padSize,
-          right: isCompact ? 12 : 24,
-          bottom: isCompact ? 16 : 24,
+          width: arcLayout.padWidth,
+          height: arcLayout.padHeight,
+          right: isCompact ? 14 : 24,
+          bottom: isCompact ? 14 : 22,
         }}
         className="pointer-events-none absolute"
       >
-        {/* 附近可拾取武器悬浮提示 */}
+        {/* 附近可拾取/替换武器提示 */}
         {nearbyPickupLabel && (
-          <div className="pointer-events-none absolute -top-7 right-0 px-2.5 py-0.5 rounded-full bg-emerald-600 text-white text-[10px] font-bold shadow-md whitespace-nowrap">
-            按 B 换：{nearbyPickupLabel}
+          <div className="pointer-events-none absolute -top-7 right-0 px-2.5 py-1 rounded-lg bg-[#065F46] border border-[#34D399]/60 text-white text-[11px] font-bold shadow-lg whitespace-nowrap">
+            点击换武：{nearbyPickupLabel}
           </div>
         )}
 
-        {/* 中心极淡十字连接参考 */}
-        <div
-          style={{ opacity: baseOpacity * 0.45 }}
-          className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-12 h-12 rounded-full border border-dashed border-[#1C2127]/40 dark:border-white/35"
-        />
+        {/* 4 枚外弧技能键（下蹲 / 跳跃 / 飞踢 / 换武） */}
+        {arcLayout.skills.map((slot) => {
+          const actionId = slot.id as Exclude<StickmanVirtualActionId, 'attack'>;
+          const meta = skillMeta[actionId];
+          const active = pressedMap[actionId];
 
-        {buttons.map((btn) => {
-          const active = pressedMap[btn.actionId];
           return (
             <button
-              key={btn.actionId}
+              key={actionId}
               type="button"
-              data-testid={`abxy-btn-${btn.actionId}`}
-              aria-label={`${btn.letter} ${btn.label}${
-                btn.actionId === 'attack' && weaponLabel ? `（${weaponLabel}）` : ''
-              }`}
-              {...bindActionButton(btn.actionId)}
+              data-testid={`abxy-btn-${actionId}`}
+              aria-label={meta.label}
+              {...bindActionButton(actionId)}
               style={{
-                width: btnSize,
-                height: btnSize,
-                left: btn.cx - btnSize / 2,
-                top: btn.cy - btnSize / 2,
-                backgroundColor: btn.color,
-                opacity: active ? Math.min(0.98, baseOpacity + 0.24) : baseOpacity,
+                width: slot.size,
+                height: slot.size,
+                left: slot.cx - slot.size / 2,
+                top: slot.cy - slot.size / 2,
+                opacity: active
+                  ? Math.min(0.98, baseOpacity + 0.25)
+                  : Math.min(0.9, baseOpacity + 0.1),
+                backgroundColor: active
+                  ? meta.ringColor
+                  : meta.highlight
+                  ? 'rgba(6, 78, 59, 0.88)'
+                  : 'rgba(17, 22, 33, 0.84)',
+                boxShadow: active
+                  ? `0 0 0 2.5px #FFFFFF, 0 8px 20px rgba(0,0,0,0.55)`
+                  : `0 0 0 2px ${meta.ringColor}, 0 8px 20px rgba(0,0,0,0.48)`,
               }}
-              className={`pointer-events-auto absolute rounded-full border-[2.5px] border-[#1C2127] dark:border-white/80 text-white shadow-lg flex flex-col items-center justify-center gap-0.5 touch-game-surface transition-transform duration-75 cursor-pointer ${
-                active ? 'scale-92 brightness-110' : 'scale-100'
-              } ${btn.pulse ? 'ring-3 ring-emerald-300/90 animate-pulse' : ''}`}
+              className={`pointer-events-auto absolute rounded-full text-white flex flex-col items-center justify-center gap-0.5 touch-game-surface transition-transform duration-75 cursor-pointer ${
+                active ? 'scale-92' : 'scale-100'
+              }`}
             >
-              {/* 左上角手柄字母标（X/Y/A/B） */}
-              <span className="absolute -top-1.5 -left-1 w-5 h-5 rounded-full bg-[#181E26] border border-white/80 text-[10px] font-mono-num font-extrabold text-white flex items-center justify-center shadow-xs">
-                {btn.letter}
-              </span>
-
-              {/* 武器剩余次数角标 */}
-              {btn.badge && (
-                <span className="absolute -top-1.5 -right-1 min-w-[20px] h-5 px-1 rounded-full bg-amber-400 border border-[#181E26] text-[10px] font-mono-num font-extrabold text-[#181E26] flex items-center justify-center shadow-xs">
-                  {btn.badge}
-                </span>
-              )}
-
-              {btn.icon}
-              <span className="text-[10px] font-extrabold leading-none tracking-tight">
-                {btn.label}
+              <span style={{ color: active ? '#0B0D12' : meta.iconColor }}>{meta.icon}</span>
+              <span
+                className={`text-[10px] font-extrabold leading-none tracking-tight ${
+                  active ? 'text-[#0B0D12]' : 'text-[#F3F5F8]'
+                }`}
+              >
+                {meta.label}
               </span>
             </button>
           );
         })}
+
+        {/* 右下大号主攻击/武器锚点键 */}
+        <button
+          type="button"
+          data-testid="abxy-btn-attack"
+          aria-label={`${attackLabel}${weaponLabel ? `（${weaponLabel}）` : ''}`}
+          {...bindActionButton('attack')}
+          style={{
+            width: arcLayout.primary.size,
+            height: arcLayout.primary.size,
+            left: arcLayout.primary.cx - arcLayout.primary.size / 2,
+            top: arcLayout.primary.cy - arcLayout.primary.size / 2,
+            opacity: attackActive
+              ? Math.min(0.98, baseOpacity + 0.26)
+              : Math.min(0.94, baseOpacity + 0.14),
+            backgroundColor: attackActive ? '#F5A524' : 'rgba(20, 24, 34, 0.88)',
+            boxShadow: attackActive
+              ? `0 0 0 3px #FFFFFF, 0 10px 26px rgba(245,165,36,0.45)`
+              : `0 0 0 2.5px ${playerColorHex}, 0 12px 28px rgba(0,0,0,0.58)`,
+          }}
+          className={`pointer-events-auto absolute rounded-full text-white flex flex-col items-center justify-center gap-0.5 touch-game-surface transition-transform duration-75 cursor-pointer ${
+            attackActive ? 'scale-92' : 'scale-100'
+          }`}
+        >
+          <span className="pointer-events-none absolute inset-1.5 rounded-full border border-white/18" />
+
+          {weaponKind && weaponCount !== undefined && (
+            <span className="absolute -top-1.5 -right-1 min-w-[22px] h-5 px-1.5 rounded-full bg-[#F5A524] border border-[#0B0D12] text-[10px] font-mono-num font-extrabold text-[#0B0D12] flex items-center justify-center shadow-sm">
+              {weaponCount}
+            </span>
+          )}
+
+          <AttackIcon
+            className="w-6 h-6"
+            style={{ color: attackActive ? '#0B0D12' : '#F5A524' }}
+            strokeWidth={2.4}
+            aria-hidden="true"
+          />
+          <span
+            className={`text-[11px] font-extrabold leading-none tracking-wide ${
+              attackActive ? 'text-[#0B0D12]' : 'text-white'
+            }`}
+          >
+            {attackLabel}
+          </span>
+        </button>
       </div>
     </div>
   );

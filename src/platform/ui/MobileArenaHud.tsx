@@ -2,6 +2,7 @@ import {
   Check,
   Copy,
   Eye,
+  Gamepad2,
   Maximize2,
   Minimize2,
   Pause,
@@ -18,6 +19,7 @@ import {
   type PlayerHudEntry,
   type PlayerSlotId,
 } from '../games/contracts';
+import { buildCompactMatchKeyHint } from '../input/keyboardVisualizer';
 import { ITEM_ACCENT_COLORS, TankItemIcon } from '../../games/tank-battle/ui/itemIcons';
 import type { ItemKind } from '../../games/tank-battle/types';
 
@@ -27,12 +29,18 @@ interface MobileArenaHudProps {
   botStatuses: Record<PlayerSlotId, BotRuntimeStatus>;
   isMultiSeatArena: boolean;
   isAiSpectate: boolean;
+  isDesktop: boolean;
+  showVirtualToggle: boolean;
+  virtualPreviewActive: boolean;
+  controlMode?: unknown;
+  isTrainingMode?: boolean;
   paused: boolean;
   muted: boolean;
   copiedCode: boolean;
   isFullscreen: boolean;
   canRequestFullscreen: boolean;
   editingLayout: boolean;
+  onToggleVirtualPreview?: () => void;
   onToggleMute: () => void;
   onToggleFullscreen: () => void;
   onTogglePause: () => void;
@@ -47,11 +55,11 @@ function formatHudClock(totalSeconds: number): string {
 }
 
 /**
- * 移动端战斗边缘悬浮 HUD：
- * - 去掉整条顶部栏，将 100% 区域留给游戏画布
- * - 顶部正中：时间 + 静音/全屏/暂停工具按钮（2 人模式两侧紧贴双方迷你比分）
- * - 左上与右上最边缘：弹夹进度与当前持有道具；3～8 席乱斗时分列左右两侧最边缘
- * - 左下角：当前回合 / 目标分；右下角：可点击复制的地图 ID
+ * 全屏对战电竞悬浮 HUD（横屏动作对战统一采用，移动端与桌面端共用）：
+ * - 100% 保留中央 >=85% 无遮挡画布视野，零 backdrop-blur
+ * - 顶部正中：暗色半透明紧凑记分牌 + 倒计时 + 桌面一键触屏预览 / 静音 / 全屏 / 暂停
+ * - 左上与右上边缘：血条或弹夹、武器与道具状态（桌面端附带极简键位提示）
+ * - 3～8 席乱斗：紧凑席位条贴左右边缘排列
  */
 export function MobileArenaHud({
   hud,
@@ -59,12 +67,18 @@ export function MobileArenaHud({
   botStatuses,
   isMultiSeatArena,
   isAiSpectate,
+  isDesktop,
+  showVirtualToggle,
+  virtualPreviewActive,
+  controlMode,
+  isTrainingMode = false,
   paused,
   muted,
   copiedCode,
   isFullscreen,
   canRequestFullscreen,
   editingLayout,
+  onToggleVirtualPreview,
   onToggleMute,
   onToggleFullscreen,
   onTogglePause,
@@ -93,48 +107,92 @@ export function MobileArenaHud({
     <div
       data-testid="mobile-arena-hud"
       className={`pointer-events-none absolute inset-0 z-20 select-none ${
-        editingLayout ? 'opacity-35' : ''
+        editingLayout ? 'opacity-30' : ''
       }`}
     >
-      {/* 顶部居中：时间 + 暂停等工具按钮（2人模式两侧紧贴 P1 / P2 比分） */}
-      <div className="pointer-events-auto absolute top-1.5 left-1/2 -translate-x-1/2 flex items-center gap-1.5 px-2 py-1 rounded-full bg-[#FAF8F4]/90 border border-[#CFC8B9] shadow-sm">
+      {/* 顶部居中电竞记分与快捷工具条 */}
+      <div
+        style={{ backgroundColor: 'rgba(11, 13, 18, 0.84)' }}
+        className="pointer-events-auto absolute top-2 left-1/2 -translate-x-1/2 flex items-center gap-1.5 sm:gap-2 px-2.5 py-1.5 rounded-xl border border-white/14 shadow-[0_8px_24px_rgba(0,0,0,0.45)]"
+      >
         {!isMultiSeatArena && p1 && (
-          <MiniScorePill player={p1} config={p1Config} align="left" />
+          <MiniScoreCell
+            player={p1}
+            config={p1Config}
+            align="left"
+            isTrainingMode={isTrainingMode}
+          />
         )}
 
         {isMultiSeatArena && (
-          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-[#222830] text-[#E9D5FF] text-[10px] font-bold whitespace-nowrap">
-            <Eye className="w-2.5 h-2.5 text-[#C084FC]" aria-hidden="true" />
+          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white/10 text-[#38BDF8] text-[11px] font-bold whitespace-nowrap">
+            <Eye className="w-3 h-3" aria-hidden="true" />
             {snapshot.players.length}席
           </span>
         )}
 
         {!isMultiSeatArena && isAiSpectate && (
-          <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-[#222830] text-[#7DD3FC] text-[9px] font-bold whitespace-nowrap">
-            <Eye className="w-2.5 h-2.5" aria-hidden="true" />
-            AI观战
+          <span
+            data-testid="ai-spectate-badge"
+            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-white/10 text-[#7DD3FC] text-[10px] font-bold whitespace-nowrap"
+          >
+            <Eye className="w-3 h-3" aria-hidden="true" />
+            观战
           </span>
         )}
 
-        <span
-          className={`font-mono-num text-xs font-extrabold px-1 ${
-            clockUrgent ? 'text-[#C93420]' : 'text-[#1C2127]'
-          }`}
-        >
-          {clockValue}
-        </span>
+        <div className="flex items-center gap-1.5 px-1.5 border-x border-white/12">
+          <span className="text-[10px] font-bold text-[#94A0B8] whitespace-nowrap hidden sm:inline">
+            {isTrainingMode ? '道场' : `R${hud?.roundNumber ?? 1}/${hud?.targetScore ?? 5}`}
+          </span>
+          <span
+            className={`font-mono-num text-xs sm:text-sm font-extrabold ${
+              clockUrgent ? 'text-[#F87171]' : 'text-[#F3F5F8]'
+            }`}
+          >
+            {clockValue}
+          </span>
+        </div>
+
+        {/* 桌面端一键切换手游触屏按键预览 */}
+        {showVirtualToggle && onToggleVirtualPreview && (
+          <button
+            type="button"
+            tabIndex={-1}
+            data-testid="toggle-virtual-gamepad-btn"
+            onClick={(e) => {
+              e.currentTarget.blur();
+              onToggleVirtualPreview();
+            }}
+            aria-label={virtualPreviewActive ? '关闭触屏按键预览' : '开启触屏按键预览'}
+            title={virtualPreviewActive ? '关闭触屏按键预览' : '预览手游触屏按键'}
+            className={`h-7 px-2 rounded-lg border text-[11px] font-bold inline-flex items-center gap-1 transition-colors cursor-pointer ${
+              virtualPreviewActive
+                ? 'bg-[#F5A524] border-[#F5A524] text-[#0B0D12]'
+                : 'bg-white/8 hover:bg-white/15 border-white/14 text-[#E2E8F0]'
+            }`}
+          >
+            <Gamepad2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            <span className="hidden md:inline whitespace-nowrap">
+              {virtualPreviewActive ? '触屏开' : '触屏按键'}
+            </span>
+          </button>
+        )}
 
         <button
           type="button"
           tabIndex={-1}
-          onClick={onToggleMute}
+          onClick={(e) => {
+            e.currentTarget.blur();
+            onToggleMute();
+          }}
           aria-label={muted ? '开启音效' : '静音'}
-          className="w-6 h-6 rounded-full bg-[#EEE9DD] hover:bg-[#E2DCCE] border border-[#D4CEC0] flex items-center justify-center text-[#2C333B] cursor-pointer"
+          className="w-7 h-7 rounded-lg bg-white/8 hover:bg-white/15 border border-white/14 flex items-center justify-center text-[#E2E8F0] cursor-pointer"
         >
           {muted ? (
-            <VolumeX className="w-3 h-3" aria-hidden="true" />
+            <VolumeX className="w-3.5 h-3.5" aria-hidden="true" />
           ) : (
-            <Volume2 className="w-3 h-3" aria-hidden="true" />
+            <Volume2 className="w-3.5 h-3.5" aria-hidden="true" />
           )}
         </button>
 
@@ -142,14 +200,17 @@ export function MobileArenaHud({
           <button
             type="button"
             tabIndex={-1}
-            onClick={onToggleFullscreen}
-            aria-label={isFullscreen ? '退出全屏' : '全屏横屏'}
-            className="w-6 h-6 rounded-full bg-[#EEE9DD] hover:bg-[#E2DCCE] border border-[#D4CEC0] flex items-center justify-center text-[#2C333B] cursor-pointer"
+            onClick={(e) => {
+              e.currentTarget.blur();
+              onToggleFullscreen();
+            }}
+            aria-label={isFullscreen ? '退出全屏' : '进入全屏'}
+            className="w-7 h-7 rounded-lg bg-white/8 hover:bg-white/15 border border-white/14 flex items-center justify-center text-[#E2E8F0] cursor-pointer"
           >
             {isFullscreen ? (
-              <Minimize2 className="w-3 h-3" aria-hidden="true" />
+              <Minimize2 className="w-3.5 h-3.5" aria-hidden="true" />
             ) : (
-              <Maximize2 className="w-3 h-3" aria-hidden="true" />
+              <Maximize2 className="w-3.5 h-3.5" aria-hidden="true" />
             )}
           </button>
         )}
@@ -157,38 +218,60 @@ export function MobileArenaHud({
         <button
           type="button"
           tabIndex={-1}
-          onClick={onTogglePause}
+          data-testid="hud-pause-btn"
+          onClick={(e) => {
+            e.currentTarget.blur();
+            onTogglePause();
+          }}
           aria-label={paused ? '继续对战' : '暂停对战'}
-          className="w-6 h-6 rounded-full bg-[#222830] hover:bg-[#343C47] flex items-center justify-center text-white cursor-pointer"
+          className="w-7 h-7 rounded-lg bg-[#F5A524] hover:bg-[#FFB63D] flex items-center justify-center text-[#0B0D12] cursor-pointer"
         >
           {paused ? (
-            <Play className="w-3 h-3 fill-current" aria-hidden="true" />
+            <Play className="w-3.5 h-3.5 fill-current" aria-hidden="true" />
           ) : (
-            <Pause className="w-3 h-3" aria-hidden="true" />
+            <Pause className="w-3.5 h-3.5" aria-hidden="true" />
           )}
         </button>
 
         {!isMultiSeatArena && p2 && (
-          <MiniScorePill player={p2} config={p2Config} align="right" />
+          <MiniScoreCell
+            player={p2}
+            config={p2Config}
+            align="right"
+            isTrainingMode={isTrainingMode}
+            isTrainingDummy={isTrainingMode}
+          />
         )}
       </div>
 
-      {/* 2 人对战：弹药与道具信息贴左上与右上最边缘，完全避开摇杆与开火区 */}
+      {/* 2 人对战：左上与右上边缘状态条（弹夹/血量/武器/道具 + 桌面键盘简注） */}
       {!isMultiSeatArena && p1 && (
-        <div className="absolute top-1.5 left-1.5 max-w-[138px]">
-          <EdgeAmmoItemStrip player={p1} align="left" />
+        <div className="absolute top-2 left-2 max-w-[200px]">
+          <EdgeStatusCluster
+            player={p1}
+            config={p1Config}
+            align="left"
+            showKeyHint={isDesktop && !virtualPreviewActive}
+            controlMode={controlMode}
+          />
         </div>
       )}
       {!isMultiSeatArena && p2 && (
-        <div className="absolute top-1.5 right-1.5 max-w-[138px]">
-          <EdgeAmmoItemStrip player={p2} align="right" />
+        <div className="absolute top-2 right-2 max-w-[200px]">
+          <EdgeStatusCluster
+            player={p2}
+            config={p2Config}
+            align="right"
+            showKeyHint={isDesktop && !virtualPreviewActive && !isTrainingMode}
+            controlMode={controlMode}
+          />
         </div>
       )}
 
-      {/* 3～8 席乱斗：各席位分列左右最边缘 */}
+      {/* 3～8 席乱斗：分列左右边缘，留出 >=85% 中央战场 */}
       {isMultiSeatArena && (
         <>
-          <div className="absolute top-1.5 left-1.5 flex flex-col gap-1 w-[108px]">
+          <div className="absolute top-2 left-2 flex flex-col gap-1 w-[124px]">
             {leftBrawlPlayers.map((entry) => (
               <EdgeBrawlTile
                 key={entry.slotId}
@@ -199,7 +282,7 @@ export function MobileArenaHud({
               />
             ))}
           </div>
-          <div className="absolute top-1.5 right-1.5 flex flex-col gap-1 w-[108px]">
+          <div className="absolute top-2 right-2 flex flex-col gap-1 w-[124px]">
             {rightBrawlPlayers.map((entry) => (
               <EdgeBrawlTile
                 key={entry.slotId}
@@ -213,41 +296,59 @@ export function MobileArenaHud({
         </>
       )}
 
-      {/* 左下角：回合数与目标分 */}
-      <div className="absolute bottom-1 left-2 px-2 py-0.5 rounded bg-[#FAF8F4]/80 border border-[#CFC8B9] text-[10px] font-bold text-[#1C2127] whitespace-nowrap">
-        第 <span className="font-mono-num">{hud?.roundNumber ?? 1}</span> 回合 · 先得{' '}
-        <span className="font-mono-num">{hud?.targetScore ?? 5}</span> 分
-      </div>
-
-      {/* 右下角：地图 ID（支持点按复制） */}
-      {hud?.mapCode && (
-        <button
-          type="button"
-          tabIndex={-1}
-          onClick={onCopyMapCode}
-          title="点击复制地图编号"
-          className="pointer-events-auto absolute bottom-1 right-2 inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#FAF8F4]/82 hover:bg-[#FAF8F4] border border-[#CFC8B9] text-[10px] font-mono-num font-semibold text-[#3C4550] cursor-pointer"
+      {/* 底部极简信息条（无虚拟按键遮挡时停靠底部正中，有虚拟按键时避开左右拇指区居中） */}
+      <div className="pointer-events-none absolute bottom-1.5 left-1/2 -translate-x-1/2 flex items-center gap-2">
+        <div
+          style={{ backgroundColor: 'rgba(11, 13, 18, 0.72)' }}
+          className="px-2.5 py-0.5 rounded-md border border-white/10 text-[10px] font-semibold text-[#CBD5E1] whitespace-nowrap"
         >
-          <span className="truncate max-w-[132px]">{hud.mapCode}</span>
-          {copiedCode ? (
-            <Check className="w-2.5 h-2.5 text-[#1F8A5B] shrink-0" aria-hidden="true" />
+          {isTrainingMode ? (
+            '练习道场'
           ) : (
-            <Copy className="w-2.5 h-2.5 shrink-0" aria-hidden="true" />
+            <>
+              第 <span className="font-mono-num text-white">{hud?.roundNumber ?? 1}</span> 回合 ·
+              先得 <span className="font-mono-num text-[#F5A524]">{hud?.targetScore ?? 5}</span> 分
+            </>
           )}
-        </button>
-      )}
+        </div>
+
+        {hud?.mapCode && (
+          <button
+            type="button"
+            tabIndex={-1}
+            onClick={(e) => {
+              e.currentTarget.blur();
+              onCopyMapCode();
+            }}
+            title="点击复制地图编号"
+            style={{ backgroundColor: 'rgba(11, 13, 18, 0.72)' }}
+            className="pointer-events-auto inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-white/10 hover:border-white/25 text-[10px] font-mono-num text-[#94A0B8] hover:text-white cursor-pointer"
+          >
+            <span className="truncate max-w-[110px]">{hud.mapCode}</span>
+            {copiedCode ? (
+              <Check className="w-2.5 h-2.5 text-emerald-400 shrink-0" aria-hidden="true" />
+            ) : (
+              <Copy className="w-2.5 h-2.5 shrink-0" aria-hidden="true" />
+            )}
+          </button>
+        )}
+      </div>
     </div>
   );
 }
 
-function MiniScorePill({
+function MiniScoreCell({
   player,
   config,
   align,
+  isTrainingMode = false,
+  isTrainingDummy = false,
 }: {
   player: PlayerHudEntry;
   config?: PlayerConfig;
   align: 'left' | 'right';
+  isTrainingMode?: boolean;
+  isTrainingDummy?: boolean;
 }) {
   const isBoss =
     config?.controller === 'ai' &&
@@ -266,28 +367,34 @@ function MiniScorePill({
             }
           : undefined
       }
-      className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full border text-[11px] font-bold whitespace-nowrap ${
-        isBoss ? '' : 'bg-white/90 border-[#D6D0C2] text-[#1C2127]'
-      } ${isRight ? 'flex-row-reverse' : 'flex-row'} ${
-        player.alive ? '' : 'opacity-60'
-      }`}
+      className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg border text-[11px] font-bold whitespace-nowrap ${
+        isBoss ? '' : 'bg-white/6 border-white/12 text-[#F3F5F8]'
+      } ${isRight ? 'flex-row-reverse' : 'flex-row'} ${player.alive ? '' : 'opacity-50'}`}
     >
       <span
-        className="w-2 h-2 rounded-full shrink-0"
-        style={{ backgroundColor: player.alive ? player.colorHex : '#7D8590' }}
+        className="w-2.5 h-2.5 rounded-[3px] shrink-0"
+        style={{ backgroundColor: player.alive ? player.colorHex : '#64748B' }}
       />
-      <span className="max-w-[54px] truncate text-[10px]">{player.displayName}</span>
-      <span className="font-mono-num text-xs font-extrabold">{player.score}</span>
+      <span className="max-w-[60px] truncate text-[11px]">{player.displayName}</span>
+      <span className="font-mono-num text-sm font-extrabold leading-none">
+        {isTrainingDummy ? '∞' : isTrainingMode ? '练' : player.score}
+      </span>
     </div>
   );
 }
 
-function EdgeAmmoItemStrip({
+function EdgeStatusCluster({
   player,
+  config,
   align,
+  showKeyHint,
+  controlMode,
 }: {
   player: PlayerHudEntry;
+  config?: PlayerConfig;
   align: 'left' | 'right';
+  showKeyHint: boolean;
+  controlMode?: unknown;
 }) {
   const isRight = align === 'right';
   const isHpGame = player.maxHp !== undefined;
@@ -295,59 +402,65 @@ function EdgeAmmoItemStrip({
     ? Math.round(((player.hp ?? 0) / Math.max(1, player.maxHp ?? 100)) * 100)
     : Math.round((player.ammo / Math.max(1, player.maxAmmo)) * 100);
   const hpColor = pct > 55 ? '#22C55E' : pct > 28 ? '#F59E0B' : '#EF4444';
+  const keyHint =
+    showKeyHint && config && config.controller !== 'ai'
+      ? buildCompactMatchKeyHint(config, controlMode)
+      : null;
 
   return (
     <div
-      className={`flex flex-col gap-1 px-1.5 py-1 rounded-md bg-[#FAF8F4]/78 border border-[#CFC8B9]/90 ${
+      style={{ backgroundColor: 'rgba(11, 13, 18, 0.78)' }}
+      className={`flex flex-col gap-1 px-2 py-1.5 rounded-lg border border-white/12 ${
         isRight ? 'items-end text-right' : 'items-start text-left'
-      } ${player.alive ? '' : 'opacity-60'}`}
+      } ${player.alive ? '' : 'opacity-55'}`}
     >
       <div
-        className={`flex items-center gap-1.5 text-[10px] font-bold text-[#2B323A] ${
+        className={`flex items-center gap-1.5 text-[10px] font-bold text-[#E2E8F0] ${
           isRight ? 'flex-row-reverse' : 'flex-row'
         }`}
       >
-        <span className="truncate max-w-[64px]">{player.displayName}</span>
-        <span className="font-mono-num text-[#525C68]">
+        <span className="truncate max-w-[76px]">{player.displayName}</span>
+        <span className="font-mono-num text-[#94A0B8]">
           {isHpGame ? `${player.hp ?? 0}/${player.maxHp}` : `${player.ammo}/${player.maxAmmo}`}
         </span>
       </div>
 
-      {/* 血量或弹夹进度条 */}
-      <div className="relative w-20 h-1.5 rounded-full bg-[#DFD9CA] overflow-hidden">
+      {/* 血量或弹夹条 */}
+      <div className="relative w-24 h-1.5 rounded-full bg-white/12 overflow-hidden">
         <div
           className="h-full transition-[width] duration-75"
           style={{
             width: `${pct}%`,
-            backgroundColor: !player.alive ? '#88909A' : isHpGame ? hpColor : player.colorHex,
+            backgroundColor: !player.alive ? '#64748B' : isHpGame ? hpColor : player.colorHex,
           }}
         />
         {!isHpGame && player.reloadProgress > 0 && player.ammo < player.maxAmmo && (
           <div
             className="absolute inset-y-0 left-0 opacity-45"
             style={{
-              width: `${Math.min(100, pct + Math.round((player.reloadProgress * 100) / Math.max(1, player.maxAmmo)))}%`,
+              width: `${Math.min(
+                100,
+                pct + Math.round((player.reloadProgress * 100) / Math.max(1, player.maxAmmo))
+              )}%`,
               backgroundColor: player.colorHex,
             }}
           />
         )}
       </div>
 
-      {/* 火柴人当前武器贴片 */}
+      {/* 火柴人手持武器 */}
       {isHpGame && player.weaponKind && player.weaponLabel && (
-        <div className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#222830] text-white text-[9px] font-bold leading-none whitespace-nowrap">
+        <div className="inline-flex items-center gap-1 text-[10px] font-bold text-[#F3F5F8] leading-none whitespace-nowrap">
           <span>{player.weaponLabel}</span>
           {player.weaponCount !== undefined && (
-            <span className="font-mono-num text-[#FCD34D]">{player.weaponCount}</span>
+            <span className="font-mono-num text-[#F5A524]">{player.weaponCount}</span>
           )}
         </div>
       )}
 
-      {/* 当前激活道具微缩贴片（坦克大战） */}
+      {/* 坦克激活道具 */}
       {!isHpGame && player.statusItems.length > 0 && (
-        <div
-          className={`flex flex-wrap gap-1 ${isRight ? 'justify-end' : 'justify-start'}`}
-        >
+        <div className={`flex flex-wrap gap-1 ${isRight ? 'justify-end' : 'justify-start'}`}>
           {player.statusItems.map((item) => {
             const accent =
               ITEM_ACCENT_COLORS[(item.iconKey as ItemKind) ?? 'shield'] ??
@@ -360,7 +473,7 @@ function EdgeAmmoItemStrip({
                   borderColor: accent.border,
                   color: accent.fg,
                 }}
-                className="inline-flex items-center gap-1 px-1 py-0.5 rounded border text-[9px] font-bold leading-none whitespace-nowrap"
+                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border text-[9px] font-bold leading-none whitespace-nowrap"
               >
                 {item.iconKey && <TankItemIcon kind={item.iconKey} className="w-3 h-3 shrink-0" />}
                 <span>{item.label}</span>
@@ -368,6 +481,15 @@ function EdgeAmmoItemStrip({
               </div>
             );
           })}
+        </div>
+      )}
+
+      {/* 桌面端极简键盘提示（关闭触屏预览时显示） */}
+      {keyHint && (
+        <div className="text-[9px] font-mono-num text-[#8B97AD] whitespace-nowrap">
+          {keyHint.isFighter
+            ? `${keyHint.upKey}${keyHint.leftKey}${keyHint.downKey}${keyHint.rightKey} · ${keyHint.fireKey}/${keyHint.kickKey}/${keyHint.jumpKey}/${keyHint.swapKey}`
+            : `${keyHint.upKey}${keyHint.leftKey}${keyHint.downKey}${keyHint.rightKey} · ${keyHint.fireKey}`}
         </div>
       )}
     </div>
@@ -408,14 +530,14 @@ function EdgeBrawlTile({
               borderColor: BOSS_TIER_THEME.borderHex,
               color: BOSS_TIER_THEME.textHex,
             }
-          : undefined
+          : { backgroundColor: 'rgba(11, 13, 18, 0.78)' }
       }
-      className={`rounded border px-1.5 py-1 flex flex-col gap-0.5 ${
+      className={`rounded-lg border px-2 py-1 flex flex-col gap-0.5 ${
         isBoss && entry.alive
           ? ''
           : entry.alive
-          ? 'bg-[#FAF8F4]/82 border-[#D4CEC0] text-[#1C2127]'
-          : 'bg-[#ECE7DB]/70 border-[#DDD7C9] opacity-55 text-[#555F6B]'
+          ? 'border-white/12 text-[#F3F5F8]'
+          : 'border-white/8 opacity-45 text-[#94A0B8]'
       }`}
     >
       <div
@@ -426,31 +548,31 @@ function EdgeBrawlTile({
         <span className="flex items-center gap-1 min-w-0">
           <span
             className="w-2 h-2 rounded-[2px] shrink-0"
-            style={{ backgroundColor: entry.alive ? entry.colorHex : '#7D8590' }}
+            style={{ backgroundColor: entry.alive ? entry.colorHex : '#64748B' }}
           />
           <span className="truncate">{entry.displayName}</span>
         </span>
         <span className="font-mono-num text-[11px] font-extrabold shrink-0">{entry.score}</span>
       </div>
 
-      <div className="h-[3px] w-full rounded-full bg-[#DFD9CA] overflow-hidden">
+      <div className="h-[3px] w-full rounded-full bg-white/14 overflow-hidden">
         <div
           className="h-full"
           style={{
             width: `${barPct}%`,
-            backgroundColor: !entry.alive ? '#98A0AA' : isHpGame ? hpColor : entry.colorHex,
+            backgroundColor: !entry.alive ? '#64748B' : isHpGame ? hpColor : entry.colorHex,
           }}
         />
       </div>
 
       {!entry.alive ? (
-        <span className="text-[9px] font-semibold text-[#9B2216]">已淘汰</span>
+        <span className="text-[9px] font-semibold text-red-400">已淘汰</span>
       ) : hasFault ? (
-        <span className="text-[9px] font-semibold text-[#B3261E]">
+        <span className="text-[9px] font-semibold text-red-400">
           {runtime.state === 'timeout' ? '超时' : '异常'}
         </span>
       ) : isHpGame ? (
-        <div className="flex items-center justify-between gap-1 text-[9px] font-mono-num font-semibold truncate">
+        <div className="flex items-center justify-between gap-1 text-[9px] font-mono-num text-[#CBD5E1] truncate">
           <span>{entry.hp ?? 0}HP</span>
           {entry.weaponKind && entry.weaponLabel && (
             <span className="truncate">
@@ -460,7 +582,7 @@ function EdgeBrawlTile({
           )}
         </div>
       ) : firstItem ? (
-        <div className="flex items-center gap-1 text-[9px] font-semibold truncate">
+        <div className="flex items-center gap-1 text-[9px] font-semibold text-[#CBD5E1] truncate">
           {firstItem.iconKey && <TankItemIcon kind={firstItem.iconKey} className="w-2.5 h-2.5 shrink-0" />}
           <span className="truncate">{firstItem.label}</span>
           <span className="font-mono-num shrink-0">{firstItem.valueText}</span>

@@ -23,6 +23,8 @@ import type {
   RulePreset,
   ValidationIssue,
 } from '../games/contracts';
+import { generateFreshFruitSortMapCode } from '../../games/fruit-sort/rules';
+import { generateFreshSheepMapCode } from '../../games/sheep-match/rules';
 import { generateFreshStickmanMapCode } from '../../games/stickman-duel/rules';
 import { generateFreshMapCode } from '../../games/tank-battle/rules';
 import {
@@ -315,6 +317,16 @@ export function RulesForm<TRules extends Record<string, unknown>>({
   };
 
   const handleRerollMapCode = () => {
+    if (game.id === 'fruit-sort') {
+      const seed = (Date.now() ^ Math.floor(Math.random() * 0xffffffff)) >>> 0;
+      onChangeRules({ ...rules, mapCode: generateFreshFruitSortMapCode(seed) } as TRules);
+      return;
+    }
+    if (game.id === 'sheep-match') {
+      const seed = (Date.now() ^ Math.floor(Math.random() * 0xffffffff)) >>> 0;
+      onChangeRules({ ...rules, mapCode: generateFreshSheepMapCode(seed) } as TRules);
+      return;
+    }
     if (game.id === 'stickman-duel') {
       const tpl = String(rules.mapTemplate ?? 'random') as
         | 'random'

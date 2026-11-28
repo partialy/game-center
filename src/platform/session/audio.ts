@@ -152,6 +152,27 @@ class ProceduralAudio {
         this.tone(ctx, now, 'square', 130 * pitchJitter, 50, 0.12, 0.14);
         this.noiseBurst(ctx, now, 0.14, 0.14);
         break;
+      case 'sheep_pick':
+        this.tone(ctx, now, 'sine', 540 * pitchJitter, 780 * pitchJitter, 0.055, 0.11);
+        break;
+      case 'sheep_match':
+        this.tone(ctx, now, 'triangle', 587.33 * pitchJitter, 880, 0.09, 0.14);
+        this.tone(ctx, now + 0.055, 'sine', 880, 1174.66, 0.14, 0.12);
+        break;
+      case 'sheep_tool':
+        this.tone(ctx, now, 'triangle', 440, 660, 0.08, 0.12);
+        this.tone(ctx, now + 0.06, 'sine', 660, 880, 0.09, 0.1);
+        break;
+      case 'sheep_fail':
+        this.tone(ctx, now, 'sawtooth', 310, 140, 0.22, 0.13);
+        this.tone(ctx, now + 0.16, 'sawtooth', 220, 95, 0.28, 0.12);
+        break;
+      case 'sheep_level_clear':
+        this.tone(ctx, now, 'triangle', 523.25, 523.25, 0.11, 0.13);
+        this.tone(ctx, now + 0.09, 'triangle', 659.25, 659.25, 0.11, 0.13);
+        this.tone(ctx, now + 0.18, 'triangle', 783.99, 783.99, 0.13, 0.13);
+        this.tone(ctx, now + 0.28, 'sine', 1046.5, 1046.5, 0.26, 0.14);
+        break;
     }
   }
 

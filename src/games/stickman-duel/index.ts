@@ -22,6 +22,7 @@ export const stickmanDuelGame: GameDefinition<StickmanDuelRules, StickmanWorld> 
   subtitle: '可破坏 2D 平台格斗 · 拳脚武器切换 · ABXY 虚拟手柄',
   description:
     '在底层基岩、可炸毁堆叠砖块与单向短平台构成的 2D 竞技场中展开硬核火柴人血条格斗。支持下蹲躲拳、二段跳与穿台、空手自动拾取武器、持武按换武键切换、8 向瞄准、头/身/脚部位伤害判定，以及可斩弹长剑、手枪、后坐力猎枪、火箭筒、碎片手雷与血包掉落。',
+  orientation: 'landscape',
   minPlayers: 2,
   maxPlayers: 8,
   defaultPlayerCount: 2,

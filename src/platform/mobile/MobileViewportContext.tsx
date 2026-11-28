@@ -8,6 +8,7 @@ import {
   type CSSProperties,
   type ReactNode,
 } from 'react';
+import type { GameOrientation } from '../games/contracts';
 import {
   clampFireButtonPosition,
   clampVirtualControlsOpacity,
@@ -15,6 +16,7 @@ import {
   saveMobilePreferences,
   type FireButtonPosition,
 } from '../settings/preferencesStore';
+import { shouldRotateViewport } from './orientationLogic';
 
 export interface MobileDetectionInputs {
   userAgent: string;
@@ -32,9 +34,11 @@ export interface LogicalPoint {
 export interface MobileViewportState {
   /** 是否为手机 / Pad 触控移动设备 */
   isMobileOrTablet: boolean;
+  /** 当前页面/游戏期望的屏幕方向 */
+  preferredOrientation: GameOrientation;
   /** 物理视口处于竖屏、当前通过 CSS 自动旋转为横屏显示 */
   isPortraitRotated: boolean;
-  /** 逻辑横屏宽高（px） */
+  /** 逻辑视口宽高（px） */
   logicalWidth: number;
   logicalHeight: number;
   /** 物理窗口宽高（px） */
@@ -44,29 +48,38 @@ export interface MobileViewportState {
   virtualControlsOpacity: number;
   /** 自定义开火按钮位置；为 null 表示默认右下角 */
   fireButtonPos: FireButtonPosition | null;
+  /** 桌面端一键预览/操作手游虚拟按键开关 */
+  desktopVirtualControlsPreview: boolean;
   /** 是否处于浏览器全屏 */
   isFullscreen: boolean;
-  /** 是否允许发起全屏横屏请求 */
+  /** 是否允许发起全屏请求 */
   canRequestFullscreen: boolean;
+  setPreferredOrientation: (orientation: GameOrientation) => void;
+  setDesktopVirtualControlsPreview: (enabled: boolean) => void;
   setVirtualControlsOpacity: (opacityPercent: number) => void;
   setFireButtonPos: (pos: FireButtonPosition | null) => void;
-  /** 将浏览器视口 clientX / clientY 转换为当前逻辑横屏坐标系坐标 */
+  /** 请求全屏并尝试按当前期望方向锁定 */
   requestLandscapeFullscreen: () => Promise<void>;
   exitFullscreen: () => Promise<void>;
+  /** 将浏览器视口 clientX / clientY 转换为当前逻辑坐标系坐标 */
   toLogicalPoint: (clientX: number, clientY: number) => LogicalPoint;
 }
 
 const DEFAULT_STATE: MobileViewportState = {
   isMobileOrTablet: false,
+  preferredOrientation: 'landscape',
   isPortraitRotated: false,
   logicalWidth: 1280,
   logicalHeight: 720,
   physicalWidth: 1280,
   physicalHeight: 720,
-  virtualControlsOpacity: 55,
+  virtualControlsOpacity: 60,
   fireButtonPos: null,
+  desktopVirtualControlsPreview: false,
   isFullscreen: false,
   canRequestFullscreen: false,
+  setPreferredOrientation: () => {},
+  setDesktopVirtualControlsPreview: () => {},
   setVirtualControlsOpacity: () => {},
   setFireButtonPos: () => {},
   requestLandscapeFullscreen: async () => {},
@@ -86,7 +99,6 @@ export function detectMobileTouchDevice(inputs: MobileDetectionInputs): boolean 
     userAgent
   );
   if (mobileUa) return true;
-  // iPadOS 13+ Safari UA 常伪装为 Macintosh，但具备多点触控与粗指针
   if (hasCoarsePointer && hoverNone) return true;
   if (hasCoarsePointer && maxTouchPoints > 1 && viewportMinSide <= 1180) return true;
   return false;
@@ -134,23 +146,28 @@ function readWindowSnapshot(): {
   return { isMobileOrTablet, physicalWidth: vw, physicalHeight: vh };
 }
 
-async function tryLockLandscapeOrientation(): Promise<void> {
+async function tryLockOrientation(mode: GameOrientation): Promise<void> {
   try {
     const orientationApi = (
       screen as Screen & {
-        orientation?: { lock?: (mode: string) => Promise<void> };
+        orientation?: {
+          lock?: (target: string) => Promise<void>;
+          unlock?: () => void;
+        };
       }
     ).orientation;
     if (orientationApi?.lock) {
-      await orientationApi.lock('landscape');
+      await orientationApi.lock(mode);
     }
   } catch {
-    // Safari / 未授权上下文可能拒绝物理方向锁定，交由 CSS 强制横屏兜底
+    // Safari / 未授权上下文可能拒绝物理方向锁定，交由 CSS 横屏容器兜底
   }
 }
 
 export function MobileViewportProvider({ children }: { children: ReactNode }) {
   const [snap, setSnap] = useState(readWindowSnapshot);
+  const [preferredOrientation, setPreferredOrientation] = useState<GameOrientation>('landscape');
+  const [desktopVirtualControlsPreview, setDesktopVirtualControlsPreview] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(() =>
     typeof document !== 'undefined' ? Boolean(document.fullscreenElement) : false
   );
@@ -178,11 +195,11 @@ export function MobileViewportProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
-  // 移动端首次加载或切换横屏时尝试软锁横屏（部分 Android Chrome / PWA 下可直接生效）
+  // 移动端根据当前模块期望方向尝试系统软锁
   useEffect(() => {
     if (!snap.isMobileOrTablet) return;
-    void tryLockLandscapeOrientation();
-  }, [snap.isMobileOrTablet]);
+    void tryLockOrientation(preferredOrientation);
+  }, [snap.isMobileOrTablet, preferredOrientation]);
 
   const setVirtualControlsOpacity = useCallback(
     (nextPercent: number) => {
@@ -203,9 +220,7 @@ export function MobileViewportProvider({ children }: { children: ReactNode }) {
   );
 
   const canRequestFullscreen =
-    typeof document !== 'undefined' &&
-    Boolean(document.documentElement.requestFullscreen) &&
-    snap.isMobileOrTablet;
+    typeof document !== 'undefined' && Boolean(document.documentElement.requestFullscreen);
 
   const requestLandscapeFullscreen = useCallback(async () => {
     if (typeof document === 'undefined') return;
@@ -216,8 +231,10 @@ export function MobileViewportProvider({ children }: { children: ReactNode }) {
     } catch {
       // 忽略系统拦截
     }
-    await tryLockLandscapeOrientation();
-  }, []);
+    if (snap.isMobileOrTablet) {
+      await tryLockOrientation(preferredOrientation);
+    }
+  }, [preferredOrientation, snap.isMobileOrTablet]);
 
   const exitFullscreen = useCallback(async () => {
     if (typeof document === 'undefined') return;
@@ -230,7 +247,13 @@ export function MobileViewportProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
-  const isPortraitRotated = snap.isMobileOrTablet && snap.physicalHeight > snap.physicalWidth;
+  const isPortraitRotated = shouldRotateViewport({
+    isMobileOrTablet: snap.isMobileOrTablet,
+    preferredOrientation,
+    physicalWidth: snap.physicalWidth,
+    physicalHeight: snap.physicalHeight,
+  });
+
   const logicalWidth = isPortraitRotated ? snap.physicalHeight : snap.physicalWidth;
   const logicalHeight = isPortraitRotated ? snap.physicalWidth : snap.physicalHeight;
 
@@ -243,6 +266,7 @@ export function MobileViewportProvider({ children }: { children: ReactNode }) {
   const value = useMemo<MobileViewportState>(
     () => ({
       isMobileOrTablet: snap.isMobileOrTablet,
+      preferredOrientation,
       isPortraitRotated,
       logicalWidth,
       logicalHeight,
@@ -250,8 +274,11 @@ export function MobileViewportProvider({ children }: { children: ReactNode }) {
       physicalHeight: snap.physicalHeight,
       virtualControlsOpacity: opacity,
       fireButtonPos,
+      desktopVirtualControlsPreview,
       isFullscreen,
       canRequestFullscreen,
+      setPreferredOrientation,
+      setDesktopVirtualControlsPreview,
       setVirtualControlsOpacity,
       setFireButtonPos,
       requestLandscapeFullscreen,
@@ -260,6 +287,7 @@ export function MobileViewportProvider({ children }: { children: ReactNode }) {
     }),
     [
       snap.isMobileOrTablet,
+      preferredOrientation,
       snap.physicalWidth,
       snap.physicalHeight,
       isPortraitRotated,
@@ -267,6 +295,7 @@ export function MobileViewportProvider({ children }: { children: ReactNode }) {
       logicalHeight,
       opacity,
       fireButtonPos,
+      desktopVirtualControlsPreview,
       isFullscreen,
       canRequestFullscreen,
       setVirtualControlsOpacity,
@@ -293,23 +322,20 @@ export function MobileViewportProvider({ children }: { children: ReactNode }) {
 
   return (
     <MobileViewportContext.Provider value={value}>
-      {isPortraitRotated ? (
-        <div
-          data-testid="mobile-landscape-shell"
-          data-rotated="true"
-          className="fixed inset-0 overflow-hidden bg-[var(--background)] text-[var(--foreground)]"
-        >
-          <div style={stageStyle}>{children}</div>
-        </div>
-      ) : (
-        <div
-          data-testid="mobile-landscape-shell"
-          data-rotated="false"
-          className="w-full h-full overflow-y-auto overflow-x-hidden"
-        >
+      <div
+        data-testid="mobile-landscape-shell"
+        data-rotated={isPortraitRotated ? 'true' : 'false'}
+        data-orientation={preferredOrientation}
+        className={
+          isPortraitRotated
+            ? 'fixed inset-0 overflow-hidden bg-[#0B0D12] text-[#F3F5F8]'
+            : 'w-full h-full overflow-y-auto overflow-x-hidden'
+        }
+      >
+        <div style={stageStyle} className={isPortraitRotated ? undefined : 'w-full h-full'}>
           {children}
         </div>
-      )}
+      </div>
     </MobileViewportContext.Provider>
   );
 }

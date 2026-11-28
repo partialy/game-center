@@ -41,13 +41,13 @@ interface StickVisualState {
 const DEADZONE_RATIO = 0.14;
 
 /**
- * 移动端战斗悬浮操控层：
- * - 左侧大区：浮动底座 360° 摇杆（落指即生中心、内环死区、边缘满速、方向高亮刻度）
- * - 右侧独立发射按钮：支持按住连发，并支持在“编辑布局”模式下单指自由拖拽调位与持久化
- * - 多指 pointerId 严格隔离，左侧走位、右侧开火与界面拖动互不干扰
+ * 主流手游风格悬浮操控层（坦克大战）：
+ * - 左侧拇指热区：暗色半透明电竞风 360° 浮动模拟摇杆，落指唤醒中心，带方向高光指针
+ * - 右下角主拇指锚点：王者荣耀式大尺寸主开火键（双环金属质感 + 当前强化道具徽标 + 支持自由拖拽调位）
+ * - 零 backdrop-blur（遵循 Canvas2D 高帧率合成规范），多指 pointerId 严格隔离
  */
 export function VirtualControls({
-  playerColorHex = '#D9432B',
+  playerColorHex = '#F5A524',
   activeItemKind = null,
   opacityPercent,
   fireButtonPos,
@@ -61,16 +61,16 @@ export function VirtualControls({
   const { isPortraitRotated, physicalWidth, logicalHeight, toLogicalPoint } =
     useMobileViewport();
 
-  const isUltraCompact = logicalHeight < 370;
-  const outerRadius = isUltraCompact ? 48 : 56;
-  const knobRadius = isUltraCompact ? 20 : 23;
+  const isUltraCompact = logicalHeight > 0 && logicalHeight < 380;
+  const outerRadius = isUltraCompact ? 50 : 58;
+  const knobRadius = isUltraCompact ? 20 : 24;
   const maxTravel = outerRadius - knobRadius * 0.35;
-  const fireSize = isUltraCompact ? 72 : 82;
+  const fireSize = isUltraCompact ? 76 : 86;
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const zoneRef = useRef<HTMLDivElement | null>(null);
   const stickPointerIdRef = useRef<number | null>(null);
-  const stickCenterRef = useRef<{ x: number; y: number }>({ x: 86, y: 120 });
+  const stickCenterRef = useRef<{ x: number; y: number }>({ x: 88, y: 120 });
   const firePointerIdRef = useRef<number | null>(null);
   const dragPointerIdRef = useRef<number | null>(null);
 
@@ -182,7 +182,11 @@ export function VirtualControls({
   const handleStickPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (editingLayout || stickPointerIdRef.current !== null) return;
     e.preventDefault();
-    e.currentTarget.setPointerCapture(e.pointerId);
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // ignore synthetic events
+    }
     stickPointerIdRef.current = e.pointerId;
 
     const pt = toLogicalPoint(e.clientX, e.clientY);
@@ -239,7 +243,11 @@ export function VirtualControls({
     if (editingLayout) {
       if (dragPointerIdRef.current !== null) return;
       e.preventDefault();
-      e.currentTarget.setPointerCapture(e.pointerId);
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        // ignore
+      }
       dragPointerIdRef.current = e.pointerId;
       updateFireDragPosition(e.clientX, e.clientY);
       return;
@@ -247,7 +255,11 @@ export function VirtualControls({
 
     if (firePointerIdRef.current !== null) return;
     e.preventDefault();
-    e.currentTarget.setPointerCapture(e.pointerId);
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // ignore
+    }
     firePointerIdRef.current = e.pointerId;
     setFireActive(true);
     onFireRef.current(true);
@@ -288,7 +300,7 @@ export function VirtualControls({
     onFireRef.current(false);
   };
 
-  const baseOpacity = Math.max(0.1, Math.min(0.8, opacityPercent / 100));
+  const baseOpacity = Math.max(0.18, Math.min(0.88, opacityPercent / 100));
   const itemAccent = activeItemKind
     ? ITEM_ACCENT_COLORS[activeItemKind as ItemKind]
     : undefined;
@@ -299,8 +311,8 @@ export function VirtualControls({
         top: `calc(${(fireButtonPos.yFrac * 100).toFixed(2)}% - ${fireSize / 2}px)`,
       }
     : {
-        right: isUltraCompact ? 18 : 26,
-        bottom: isUltraCompact ? 26 : 30,
+        right: isUltraCompact ? 22 : 30,
+        bottom: isUltraCompact ? 24 : 30,
       };
 
   return (
@@ -308,18 +320,18 @@ export function VirtualControls({
       ref={containerRef}
       data-testid="mobile-virtual-controls"
       className={`${
-        editingLayout ? 'pointer-events-auto bg-[#1C2127]/28' : 'pointer-events-none'
+        editingLayout ? 'pointer-events-auto bg-[#0B0D12]/45' : 'pointer-events-none'
       } absolute inset-0 z-30 touch-game-surface`}
     >
-      {/* 自定义键位位置顶部条 */}
+      {/* 自定义键位位置顶部提示条 */}
       {editingLayout && (
-        <div className="pointer-events-auto absolute top-3 left-1/2 -translate-x-1/2 z-40 flex items-center gap-2 px-3 py-1.5 rounded-full bg-[#FAF8F4] border border-[#1C2127] shadow-xl whitespace-nowrap">
-          <Move className="w-3.5 h-3.5 text-[#D9432B]" aria-hidden="true" />
-          <span className="text-xs font-bold text-[#1C2127]">拖动开火按钮调整位置</span>
+        <div className="pointer-events-auto absolute top-3 left-1/2 -translate-x-1/2 z-40 flex items-center gap-2 px-3.5 py-2 rounded-xl bg-[#141822]/95 border border-white/18 text-[#F3F5F8] shadow-2xl whitespace-nowrap">
+          <Move className="w-4 h-4 text-[#F5A524]" aria-hidden="true" />
+          <span className="text-xs font-bold">拖动开火键自定义位置</span>
           <button
             type="button"
             onClick={onResetFireButtonPos}
-            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#EAE5DA] hover:bg-[#DFD9CB] text-[11px] font-semibold text-[#1C2127] cursor-pointer"
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/18 text-[11px] font-semibold cursor-pointer"
           >
             <RotateCcw className="w-3 h-3" aria-hidden="true" />
             恢复默认
@@ -327,7 +339,7 @@ export function VirtualControls({
           <button
             type="button"
             onClick={onDoneEditingLayout}
-            className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-[#D9432B] hover:bg-[#BE3620] text-[11px] font-bold text-white cursor-pointer"
+            className="inline-flex items-center gap-1 px-3 py-1 rounded-lg bg-[#F5A524] hover:bg-[#FFB63D] text-[#0B0D12] text-[11px] font-extrabold cursor-pointer"
           >
             <Check className="w-3 h-3" aria-hidden="true" />
             完成保存
@@ -335,7 +347,7 @@ export function VirtualControls({
         </div>
       )}
 
-      {/* 左半区：浮动虚拟摇杆响应热区 */}
+      {/* 左半区：360° 浮动虚拟摇杆热区 */}
       <div
         ref={zoneRef}
         data-testid="virtual-joystick-zone"
@@ -347,30 +359,36 @@ export function VirtualControls({
         onContextMenu={(e) => e.preventDefault()}
         className={`${
           editingLayout ? 'pointer-events-none' : 'pointer-events-auto'
-        } absolute left-0 top-0 bottom-0 w-[46%] touch-game-surface`}
+        } absolute left-0 top-12 bottom-0 w-[45%] touch-game-surface`}
       >
-        {/* 静态提示底座：未触控时展示轻量落指参考位置（避开左下角回合标记） */}
+        {/* 静止态电竞暗色半透明参考底座 */}
         {!stickVisual.active && (
           <div
             style={{
               width: outerRadius * 2,
               height: outerRadius * 2,
-              left: isUltraCompact ? 18 : 26,
-              bottom: isUltraCompact ? 26 : 30,
-              opacity: editingLayout ? 0.35 : baseOpacity,
+              left: isUltraCompact ? 22 : 30,
+              bottom: isUltraCompact ? 24 : 30,
+              opacity: editingLayout ? 0.3 : baseOpacity,
+              backgroundColor: 'rgba(11, 13, 18, 0.56)',
             }}
-            className="pointer-events-none absolute rounded-full border-2 border-dashed border-[#1C2127]/70 bg-[#FAF8F4]/55 flex items-center justify-center shadow-sm"
+            className="pointer-events-none absolute rounded-full border-2 border-white/25 flex items-center justify-center shadow-[0_8px_24px_rgba(0,0,0,0.45)]"
           >
+            <div className="absolute inset-2.5 rounded-full border border-white/12" />
             <div
-              style={{ width: knobRadius * 1.65, height: knobRadius * 1.65 }}
-              className="rounded-full border-2 border-[#1C2127]/75 bg-white/85 flex items-center justify-center"
+              style={{
+                width: knobRadius * 1.8,
+                height: knobRadius * 1.8,
+                backgroundColor: 'rgba(28, 34, 48, 0.88)',
+              }}
+              className="rounded-full border-2 border-white/40 flex items-center justify-center shadow-inner"
             >
-              <span className="w-2 h-2 rounded-full bg-[#1C2127]/70" />
+              <span className="w-2.5 h-2.5 rounded-full bg-white/75" />
             </div>
           </div>
         )}
 
-        {/* 激活态浮动摇杆 */}
+        {/* 激活态浮动摇杆（落指即生中心） */}
         {stickVisual.active && !editingLayout && (
           <div
             style={{
@@ -378,16 +396,17 @@ export function VirtualControls({
               height: outerRadius * 2,
               left: stickVisual.baseX - outerRadius,
               top: stickVisual.baseY - outerRadius,
-              opacity: Math.min(0.95, baseOpacity + 0.15),
+              opacity: Math.min(0.95, baseOpacity + 0.18),
+              backgroundColor: 'rgba(11, 13, 18, 0.68)',
             }}
-            className="pointer-events-none absolute rounded-full border-2 border-[#1C2127]/85 bg-[#FAF8F4]/72 shadow-md"
+            className="pointer-events-none absolute rounded-full border-2 border-white/40 shadow-[0_10px_28px_rgba(0,0,0,0.55)]"
           >
             <div
               style={{
                 width: maxTravel * DEADZONE_RATIO * 2,
                 height: maxTravel * DEADZONE_RATIO * 2,
               }}
-              className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full border border-[#1C2127]/25"
+              className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full border border-white/18"
             />
 
             {stickVisual.magnitude > 0 && (
@@ -398,8 +417,8 @@ export function VirtualControls({
                 className="absolute left-1/2 top-1/2 w-full h-full pointer-events-none"
               >
                 <div
-                  style={{ backgroundColor: playerColorHex }}
-                  className="absolute right-[-3px] top-1/2 -translate-y-1/2 w-2.5 h-2.5 rotate-45 rounded-[2px] border border-[#1C2127]"
+                  style={{ backgroundColor: '#F5A524' }}
+                  className="absolute right-[-4px] top-1/2 -translate-y-1/2 w-3 h-3 rotate-45 rounded-[2px] border border-[#0B0D12]"
                 />
               </div>
             )}
@@ -411,17 +430,17 @@ export function VirtualControls({
                 transform: `translate(${outerRadius - knobRadius + stickVisual.knobDx}px, ${
                   outerRadius - knobRadius + stickVisual.knobDy
                 }px)`,
-                backgroundColor: stickVisual.magnitude > 0 ? playerColorHex : '#262D35',
+                backgroundColor: stickVisual.magnitude > 0 ? playerColorHex : '#1E2433',
               }}
-              className="absolute left-0 top-0 rounded-full border-2 border-[#1C2127] shadow-md flex items-center justify-center"
+              className="absolute left-0 top-0 rounded-full border-2 border-white/80 shadow-lg flex items-center justify-center"
             >
-              <span className="w-2.5 h-2.5 rounded-full bg-white/85" />
+              <span className="w-2.5 h-2.5 rounded-full bg-white/90" />
             </div>
           </div>
         )}
       </div>
 
-      {/* 独立发射按钮（支持自由拖拽调整位置与持久化） */}
+      {/* 右下主拇指锚点：大尺寸金属双环开火键 */}
       <button
         type="button"
         data-testid="virtual-fire-button"
@@ -439,38 +458,55 @@ export function VirtualControls({
           opacity: editingLayout
             ? 0.96
             : fireActive
-            ? Math.min(0.95, baseOpacity + 0.18)
-            : baseOpacity,
-          backgroundColor: fireActive ? '#B8321A' : playerColorHex,
+            ? Math.min(0.98, baseOpacity + 0.24)
+            : Math.min(0.92, baseOpacity + 0.12),
+          backgroundColor: fireActive ? '#D97706' : 'rgba(20, 24, 34, 0.86)',
+          boxShadow: fireActive
+            ? `0 0 0 3px #F5A524, 0 8px 24px rgba(245,165,36,0.45)`
+            : `0 0 0 2.5px ${playerColorHex}, 0 12px 28px rgba(0,0,0,0.55)`,
         }}
-        className={`pointer-events-auto absolute rounded-full border-[3px] border-[#1C2127] text-white shadow-lg flex flex-col items-center justify-center gap-0.5 touch-game-surface transition-transform duration-75 ${
+        className={`pointer-events-auto absolute rounded-full text-white flex flex-col items-center justify-center gap-0.5 touch-game-surface transition-transform duration-75 cursor-pointer ${
           editingLayout
-            ? 'ring-4 ring-dashed ring-[#F5C469] cursor-move scale-105'
+            ? 'ring-4 ring-dashed ring-[#F5A524] cursor-move scale-105'
             : fireActive
-            ? 'scale-95'
+            ? 'scale-92'
             : 'scale-100'
         }`}
       >
+        <span className="pointer-events-none absolute inset-1.5 rounded-full border border-white/18" />
+
         {activeItemKind && !editingLayout ? (
           <div
             style={{
-              backgroundColor: itemAccent?.bg ?? '#FAF8F4',
-              borderColor: itemAccent?.border ?? '#1C2127',
+              backgroundColor: itemAccent?.bg ?? '#141822',
+              borderColor: itemAccent?.border ?? '#F5A524',
             }}
-            className="absolute -top-2.5 -right-1 w-7 h-7 rounded-full border-2 flex items-center justify-center shadow-sm"
+            className="absolute -top-2 -right-1 w-7 h-7 rounded-full border-2 flex items-center justify-center shadow-md"
           >
             <TankItemIcon kind={activeItemKind} className="w-5 h-5" />
           </div>
         ) : null}
+
         {editingLayout ? (
           <>
-            <Move className="w-6 h-6" strokeWidth={2.4} aria-hidden="true" />
+            <Move className="w-6 h-6 text-[#F5A524]" strokeWidth={2.4} aria-hidden="true" />
             <span className="text-[10px] font-extrabold leading-none">拖动定位</span>
           </>
         ) : (
           <>
-            <Crosshair className="w-6 h-6" strokeWidth={2.5} aria-hidden="true" />
-            <span className="text-[11px] font-extrabold tracking-wide leading-none">开火</span>
+            <Crosshair
+              className="w-7 h-7"
+              style={{ color: fireActive ? '#0B0D12' : '#F5A524' }}
+              strokeWidth={2.4}
+              aria-hidden="true"
+            />
+            <span
+              className={`text-[11px] font-extrabold tracking-wide leading-none ${
+                fireActive ? 'text-[#0B0D12]' : 'text-white'
+              }`}
+            >
+              开火
+            </span>
           </>
         )}
       </button>

@@ -449,7 +449,12 @@ export type SoundEventKind =
   | 'stick_jump'
   | 'stick_swap'
   | 'stick_hit_heavy'
-  | 'stick_block_break';
+  | 'stick_block_break'
+  | 'sheep_pick'
+  | 'sheep_match'
+  | 'sheep_tool'
+  | 'sheep_fail'
+  | 'sheep_level_clear';
 
 export interface SessionStepResult {
   roundResult?: RoundResultEvent;
@@ -493,11 +498,15 @@ export interface RulePreset<TRules = Record<string, unknown>> {
   updatedAt: number;
 }
 
+export type GameOrientation = 'landscape' | 'portrait';
+
 export interface GameDefinition<TRules = Record<string, unknown>, TWorld = unknown> {
   id: string;
   name: string;
   subtitle: string;
   description: string;
+  /** 游戏适配方向：横屏动作对战或竖屏单人益智（默认 landscape） */
+  orientation?: GameOrientation;
   minPlayers: number;
   maxPlayers: number;
   defaultPlayerCount: number;
@@ -515,7 +524,7 @@ export interface GameDefinition<TRules = Record<string, unknown>, TWorld = unkno
   finalizeMatchRules?: (rules: TRules, seed: number) => TRules;
   createSession(snapshot: MatchLaunchSnapshot<TRules>): GameSession<TWorld>;
   createRenderer(): GameRenderer<TWorld>;
-  /** 可选：虚拟手柄布局类型（默认单开火键，火柴人使用左摇杆+右ABXY） */
+  /** 可选：虚拟手柄布局类型（默认单开火键，火柴人使用左摇杆+右扇形技能轮盘） */
   virtualGamepadLayout?: 'tank' | 'abxy';
   /** 可选：该游戏内置的 TypeScript AI 对手脚本模型列表 */
   botModels?: BotModelDefinition<TWorld>[];

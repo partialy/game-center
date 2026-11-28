@@ -22,6 +22,7 @@ export const tankBattleGame: GameDefinition<TankBattleRules, TankWorldState> = {
   subtitle: '单人挑战 / 双人同屏 / 2–8 席多 AI 迷宫大乱斗',
   description:
     '支持单人挑战内置或自定义大模型 AI 脚本、双人同屏键位对抗，以及最多 8 席同台混战；在全连通随机迷宫中驾驭装甲坦克展开回合制对决，涵盖弹道反弹、子弹抵消与七种战术道具。',
+  orientation: 'landscape',
   minPlayers: 2,
   maxPlayers: 8,
   defaultPlayerCount: 2,

@@ -1720,7 +1720,7 @@ test('空手触碰地面武器直接自动拾取（无需按键），持有武�
 
   // 1. 未按任何键：空手接触武器直接自动装备
   session.step(1 / 60, createStaticInputFrame({}));
-  assert.equal(p1.weapon?.kind, 'pistol', '空手触碰地面武器应无需按键直接自动拾取');
+  assert.equal(world.fighters[0].weapon?.kind, 'pistol', '空手触碰地面武器应无需按键直接自动拾取');
   assert.equal(world.pickups.length, 0, '自动拾取后该地面武器应从场景移除');
 
   // 2. 持有手枪时在身旁放入长剑：不按换武键不应自动顶替，但会显示换武器提示
@@ -1742,12 +1742,12 @@ test('空手触碰地面武器直接自动拾取（无需按键），持有武�
   });
   p1.swapCooldown = 0;
   session.step(1 / 60, createStaticInputFrame({}));
-  assert.equal(p1.weapon?.kind, 'pistol', '持有武器时接触新武器不应自动替换');
+  assert.equal(world.fighters[0].weapon?.kind, 'pistol', '持有武器时接触新武器不应自动替换');
   assert.equal(p1.nearbyDropId, 7002, '持有武器靠近新武器应给出换武提示');
 
   // 3. 按下换武键后替换为长剑，原手枪掉回地面
   session.step(1 / 60, createStaticInputFrame({ p1: { swap: { justPressed: true, held: true } } }));
-  assert.equal(p1.weapon?.kind, 'sword', '持有武器时按下换武键应切换为新武器');
+  assert.equal(world.fighters[0].weapon?.kind, 'sword', '持有武器时按下换武键应切换为新武器');
   assert.ok(
     world.pickups.some((d) => d.kind === 'pistol' && d.remaining === 3),
     '替换下来的原手枪应保留弹药掉落在地上'

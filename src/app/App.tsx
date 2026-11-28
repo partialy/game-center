@@ -51,13 +51,15 @@ import {
   loadMatchHistory,
   type MatchHistoryRecord,
 } from '../platform/history/matchHistoryStore';
+import { useMobileViewport } from '../platform/mobile/MobileViewportContext';
+import { resolvePreferredOrientation } from '../platform/mobile/orientationLogic';
 import { AiScriptStudioModal } from '../platform/ui/AiScriptStudioModal';
 import { findNextUnusedColorHex, validateArenaSeats } from '../platform/ui/ArenaRosterPanel';
+import { GameHubView } from '../platform/ui/GameHubView';
 import { GameViewport } from '../platform/ui/GameViewport';
 import { LobbyView } from '../platform/ui/LobbyView';
 import { MatchResultsView } from '../platform/ui/MatchResultsView';
 import { resolveSlotAiSelection, resolveSlotController } from '../platform/ui/PlayerSetupPanel';
-import { PreMatchView } from '../platform/ui/PreMatchView';
 import { SettingsView } from '../platform/ui/SettingsView';
 import { registerAllGames } from './gameCatalog';
 
@@ -140,7 +142,7 @@ export default function App() {
 
   // 视图与对局快照状态
   const [view, setView] = useState<AppView>('lobby');
-  const [settingsReturnView, setSettingsReturnView] = useState<'lobby' | 'setup'>('lobby');
+  const [settingsReturnView, setSettingsReturnView] = useState<'lobby' | 'setup'>('setup');
   const [activeSnapshot, setActiveSnapshot] =
     useState<MatchLaunchSnapshot<Record<string, unknown>> | null>(null);
   const [lastResult, setLastResult] = useState<MatchResultEvent | null>(null);
@@ -151,6 +153,7 @@ export default function App() {
   const [battlePaused, setBattlePaused] = useState(false);
   const [settingsOverlayOpen, setSettingsOverlayOpen] = useState(false);
   const [devDebugMode, setDevDebugMode] = useState<boolean>(() => resolveDevDebugMode());
+  const { setPreferredOrientation } = useMobileViewport();
 
   const handleToggleDevDebugMode = useCallback(() => {
     setDevDebugMode((prev) => {
@@ -337,12 +340,14 @@ export default function App() {
       overrideRules?: Record<string, unknown>,
       forceFreshMap = false,
       overrideModePrefs?: Partial<ModePreferences>,
-      overrideArenaSeats?: ArenaSeatConfig[]
+      overrideArenaSeats?: ArenaSeatConfig[],
+      overrideBindings?: Record<PlayerSlotId, Record<string, string>>
     ) => {
       const effectiveMode = overrideModePrefs?.gameMode ?? gameMode;
       const effectiveMatchup = overrideModePrefs?.singleMatchup ?? singleMatchup;
       const effectiveAiModels = overrideModePrefs?.aiModelBySlot ?? aiModelBySlot;
       const effectiveSeats = overrideArenaSeats ?? arenaSeats;
+      const effectiveBindings = overrideBindings ?? bindingsBySlot;
 
       const targetRules = overrideRules ?? rulesDraft;
       const models = game.botModels ?? [];
@@ -353,7 +358,25 @@ export default function App() {
 
       let players: PlayerConfig[] = [];
 
-      if (effectiveMode === 'brawl') {
+      if (game.maxPlayers === 1) {
+        const p1 = profiles[0] ?? { slotId: 'p1', name: 'P1', colorHex: '#65A30D' };
+        const hasNameErr = validatePlayerName(p1.name) !== null;
+        const bindingCheck = validateBindings([p1.slotId], game.actions, effectiveBindings);
+        if (hasNameErr || !bindingCheck.valid || hasRuleErr) {
+          setView('setup');
+          return;
+        }
+        players = [
+          {
+            slotId: p1.slotId,
+            rawName: p1.name,
+            displayName: resolveDisplayName(p1.slotId, p1.name),
+            colorHex: p1.colorHex,
+            bindings: { ...(effectiveBindings[p1.slotId] ?? {}) },
+            controller: 'human',
+          },
+        ];
+      } else if (effectiveMode === 'brawl') {
         const seatCheck = validateArenaSeats(effectiveSeats);
         const humanBindingSlots = effectiveSeats
           .filter((s) => s.controller === 'human')
@@ -362,7 +385,7 @@ export default function App() {
         const bindingCheck = validateBindings(
           humanBindingSlots,
           game.actions,
-          bindingsBySlot
+          effectiveBindings
         );
         if (!seatCheck.valid || !bindingCheck.valid || hasRuleErr) {
           setView('setup');
@@ -380,7 +403,7 @@ export default function App() {
               rawName: seat.name,
               displayName,
               colorHex: seat.colorHex,
-              bindings: { ...(bindingsBySlot[bindSlotKey] ?? {}) },
+              bindings: { ...(effectiveBindings[bindSlotKey] ?? {}) },
               controller: 'human',
             };
           }
@@ -620,6 +643,19 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // 动态同步移动端横竖屏策略：主大厅与横屏游戏自动横屏，竖屏游戏（咩了个咩、水果排对）自动回归自然竖屏
+  useEffect(() => {
+    const activeGame =
+      view === 'battle' && activeSnapshot
+        ? gameRegistry.get(activeSnapshot.gameId) ?? currentGame
+        : currentGame;
+    const nextOrientation = resolvePreferredOrientation(
+      view,
+      activeGame.orientation ?? 'landscape'
+    );
+    setPreferredOrientation(nextOrientation);
+  }, [activeSnapshot, currentGame, setPreferredOrientation, view]);
+
   // 将平台与应用阶段同步到 document.body.dataset.state
   useEffect(() => {
     let stateLabel = 'title';
@@ -660,9 +696,12 @@ export default function App() {
             [actionId]: keyCode,
           },
         };
-        const humanSlotIds = profiles
-          .filter((p) => resolveSlotController(p.slotId, gameMode, singleMatchup) === 'human')
-          .map((p) => p.slotId);
+        const humanSlotIds =
+          currentGame.maxPlayers === 1
+            ? [profiles[0]?.slotId ?? 'p1']
+            : profiles
+                .filter((p) => resolveSlotController(p.slotId, gameMode, singleMatchup) === 'human')
+                .map((p) => p.slotId);
         const check = validateBindings(humanSlotIds, currentGame.actions, next);
         if (check.valid) {
           const saved = saveGameBindings(currentGame.id, next);
@@ -671,7 +710,7 @@ export default function App() {
         return next;
       });
     },
-    [currentGame.actions, currentGame.id, gameMode, profiles, singleMatchup]
+    [currentGame.actions, currentGame.id, currentGame.maxPlayers, gameMode, profiles, singleMatchup]
   );
 
   const handleResetBindings = useCallback(() => {
@@ -804,48 +843,21 @@ export default function App() {
   // ===== 视图渲染 =====
   if (view === 'lobby') {
     return (
-      <>
-        <LobbyView
-          games={games}
-          gameMode={gameMode}
-          onGameModeChange={handleGameModeChange}
-          singleMatchup={singleMatchup}
-          onSingleMatchupChange={handleSingleMatchupChange}
-          aiModelBySlot={aiModelBySlot}
-          onAiModelChange={handleAiModelChange}
-          customBotScripts={customBotScripts}
-          arenaSeats={arenaSeats}
-          onQuickSetArenaSeatCount={handleQuickSetArenaSeatCount}
-          onOpenAiStudio={(gameId, tab) => openAiStudio(tab ?? 'prompt', gameId)}
-          onEnterPreMatch={(gameId) => {
-            handleSelectGame(gameId);
-            setView('setup');
-          }}
-          onEnterSettings={(gameId) => {
-            handleSelectGame(gameId);
-            setSettingsReturnView('lobby');
-            setView('settings');
-          }}
-          onQuickStart={(gameId) => {
-            const g = gameRegistry.get(gameId) ?? currentGame;
-            if (g.id !== currentGame.id) handleSelectGame(g.id);
-            launchMatch(g, undefined, true);
-          }}
-          onStartTraining={(gameId) => {
-            const g = gameRegistry.get(gameId) ?? currentGame;
-            if (g.id !== currentGame.id) handleSelectGame(g.id);
-            launchTraining(g);
-          }}
-        />
-        {aiStudioOverlay}
-      </>
+      <LobbyView
+        games={games}
+        selectedGameId={selectedGameId}
+        onEnterGameHub={(gameId) => {
+          handleSelectGame(gameId);
+          setView('setup');
+        }}
+      />
     );
   }
 
   if (view === 'setup') {
     return (
       <>
-        <PreMatchView
+        <GameHubView
           game={currentGame}
           gameMode={gameMode}
           onGameModeChange={handleGameModeChange}
@@ -856,6 +868,7 @@ export default function App() {
           customBotScripts={customBotScripts}
           arenaSeats={arenaSeats}
           onArenaSeatsChange={handleArenaSeatsChange}
+          onQuickSetArenaSeatCount={handleQuickSetArenaSeatCount}
           onOpenAiStudio={(tab) => openAiStudio(tab ?? 'prompt')}
           onOpenSettings={() => {
             setSettingsReturnView('setup');

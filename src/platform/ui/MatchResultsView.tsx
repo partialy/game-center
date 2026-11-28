@@ -30,6 +30,7 @@ import {
   buildMatchAnalytics,
   type PieSliceDatum,
 } from '../analytics/matchAnalytics';
+import { gameRegistry } from '../games/registry';
 import type { MatchResultEvent } from '../games/contracts';
 import {
   formatHistoryTimestamp,
@@ -77,6 +78,13 @@ export function MatchResultsView({
     setCopied(false);
   }, [activeHistoryId, result]);
 
+  const gameName = gameRegistry.get(result.gameId)?.name ?? '对局';
+  const isFruitSortResult = result.gameId === 'fruit-sort';
+  const isPuzzleSolo =
+    result.gameId === 'sheep-match' || isFruitSortResult || result.players.length === 1;
+  const soloPlayer = result.players[0];
+  const soloVictory = isPuzzleSolo && result.winnerSlotIds.length > 0;
+
   const hasReplay = Boolean(result.replay && result.replay.events.length > 0);
   const analytics = useMemo(() => buildMatchAnalytics(result), [result]);
   const isMultiSeat = analytics.players.length >= 3;
@@ -96,7 +104,13 @@ export function MatchResultsView({
   const winnerPlayers = result.players.filter((p) =>
     result.winnerSlotIds.includes(p.slotId)
   );
-  const headline = result.isTie
+  const headline = isPuzzleSolo
+    ? soloVictory
+      ? `${soloPlayer?.displayName ?? '挑战者'} 成功通关！`
+      : isFruitSortResult
+      ? `${soloPlayer?.displayName ?? '挑战者'} 已归位 ${result.totalRounds} / 9 列（${soloPlayer?.score ?? 0}%）`
+      : `${soloPlayer?.displayName ?? '挑战者'} 止步第 ${result.totalRounds} 关（${soloPlayer?.score ?? 0}%）`
+    : result.isTie
     ? isMultiSeat
       ? '多方战平'
       : '双方战平'
@@ -144,7 +158,7 @@ export function MatchResultsView({
         <div className="px-4 sm:px-8 py-4 sm:py-6 bg-[#181E29] text-[#F5F2EB] flex items-center justify-between gap-4 sm:gap-6 border-b border-white/10">
           <div>
             <p className="text-xs font-medium text-[#A9B2BC] tracking-wide">
-              {isViewingPastMatch ? '坦克大战 · 历史对局回顾' : '坦克大战 · 比赛结算'}
+              {isViewingPastMatch ? `${gameName} · 历史对局回顾` : `${gameName} · 对局结算`}
             </p>
             <h1 className="font-display text-2xl sm:text-3xl font-extrabold tracking-tight mt-1 text-balance">
               {headline}
@@ -155,7 +169,11 @@ export function MatchResultsView({
             <div
               className="w-14 h-14 rounded-xl flex items-center justify-center shrink-0 border border-white/15"
               style={{
-                backgroundColor: result.isTie
+                backgroundColor: isPuzzleSolo
+                  ? soloVictory
+                    ? '#16A34A'
+                    : '#E11D48'
+                  : result.isTie
                   ? '#39424D'
                   : winnerPlayers[0]?.colorHex ?? '#D9432B',
               }}
@@ -166,6 +184,145 @@ export function MatchResultsView({
         </div>
 
         <div className="p-4 sm:p-8 space-y-5 sm:space-y-6">
+          {isPuzzleSolo ? (
+            <>
+              {/* 单人益智闯关成绩卡 */}
+              <div className="p-5 rounded-xl border bg-[var(--surface-secondary)]/65 border-[var(--border)] flex flex-wrap items-center justify-between gap-4">
+                <div className="flex items-center gap-3">
+                  <span
+                    className="w-4 h-4 rounded-sm shrink-0"
+                    style={{ backgroundColor: soloPlayer?.colorHex ?? '#6DA832' }}
+                  />
+                  <div>
+                    <div className="text-base font-bold text-[var(--foreground)]">
+                      {soloPlayer?.displayName ?? '玩家 1'}
+                    </div>
+                    <div className="text-xs text-[var(--muted)] mt-0.5">
+                      {soloVictory
+                        ? isFruitSortResult
+                          ? '已集齐全部 9 列水果'
+                          : '已打穿全关'
+                        : isFruitSortResult
+                        ? `已归位 ${result.totalRounds} / 9 列`
+                        : `当前关卡：第 ${result.totalRounds} 关`}
+                    </div>
+                  </div>
+                </div>
+                <div className="flex items-baseline gap-1.5">
+                  <span className="text-4xl font-extrabold font-mono-num text-[var(--foreground)] leading-none">
+                    {soloPlayer?.score ?? 0}%
+                  </span>
+                  <span
+                    className={`text-xs font-bold px-2 py-0.5 rounded-full ${
+                      soloVictory
+                        ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
+                        : 'bg-rose-500/15 text-rose-600 dark:text-rose-400'
+                    }`}
+                  >
+                    {soloVictory ? '通关' : '未通关'}
+                  </span>
+                </div>
+              </div>
+
+              {isFruitSortResult ? (
+                <>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 py-3.5 border-y border-[var(--separator)] text-center">
+                    <div>
+                      <div className="text-xs text-[var(--muted)]">完成列数</div>
+                      <div className="text-xl font-bold font-mono-num text-[var(--foreground)] mt-0.5">
+                        {soloPlayer?.stats?.kills ?? 0} / 9
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-xs text-[var(--muted)]">操作步数</div>
+                      <div className="text-xl font-bold font-mono-num text-[var(--foreground)] mt-0.5">
+                        {soloPlayer?.stats?.shotsFired ?? 0}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-xs text-[var(--muted)]">归位卡牌</div>
+                      <div className="text-xl font-bold font-mono-num text-[var(--foreground)] mt-0.5">
+                        {soloPlayer?.stats?.hitsLanded ?? 0} 张
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-xs text-[var(--muted)]">挑战用时</div>
+                      <div className="text-xl font-bold font-mono-num text-[var(--foreground)] mt-0.5">
+                        {formatTime(result.totalBattleSeconds)}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-center">
+                    {[
+                      { key: 'undo', label: '撤回使用', unit: '次' },
+                      { key: 'hint', label: '提示使用', unit: '次' },
+                      { key: 'extraSlot', label: '额外开槽', unit: '格' },
+                      { key: 'aiMoves', label: 'AI 代打', unit: '步' },
+                    ].map((tool) => (
+                      <div
+                        key={tool.key}
+                        className="py-3 px-3 rounded-xl bg-[var(--surface-secondary)]/45 border border-[var(--border)]"
+                      >
+                        <div className="text-xs text-[var(--muted)]">{tool.label}</div>
+                        <div className="text-lg font-extrabold font-mono-num text-[var(--foreground)] mt-0.5">
+                          {soloPlayer?.stats?.itemUsageByKind?.[tool.key] ?? 0} {tool.unit}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 py-3.5 border-y border-[var(--separator)] text-center">
+                    <div>
+                      <div className="text-xs text-[var(--muted)]">到达关卡</div>
+                      <div className="text-xl font-bold font-mono-num text-[var(--foreground)] mt-0.5">
+                        第 {result.totalRounds} 关
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-xs text-[var(--muted)]">三消次数</div>
+                      <div className="text-xl font-bold font-mono-num text-[var(--foreground)] mt-0.5">
+                        {soloPlayer?.stats?.kills ?? 0}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-xs text-[var(--muted)]">消除卡牌</div>
+                      <div className="text-xl font-bold font-mono-num text-[var(--foreground)] mt-0.5">
+                        {soloPlayer?.stats?.hitsLanded ?? 0} 张
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-xs text-[var(--muted)]">挑战用时</div>
+                      <div className="text-xl font-bold font-mono-num text-[var(--foreground)] mt-0.5">
+                        {formatTime(result.totalBattleSeconds)}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-3 text-center">
+                    {[
+                      { key: 'remove', label: '移出使用' },
+                      { key: 'undo', label: '撤回使用' },
+                      { key: 'shuffle', label: '洗牌使用' },
+                    ].map((tool) => (
+                      <div
+                        key={tool.key}
+                        className="py-3 px-3 rounded-xl bg-[var(--surface-secondary)]/45 border border-[var(--border)]"
+                      >
+                        <div className="text-xs text-[var(--muted)]">{tool.label}</div>
+                        <div className="text-lg font-extrabold font-mono-num text-[var(--foreground)] mt-0.5">
+                          {soloPlayer?.stats?.itemUsageByKind?.[tool.key] ?? 0} / 1
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </>
+              )}
+            </>
+          ) : (
+            <>
           {/* 选手排行与关键战术指标卡 */}
           <div
             className={`grid gap-3.5 ${
@@ -534,11 +691,15 @@ export function MatchResultsView({
               </div>
             </div>
           </section>
+            </>
+          )}
 
-          {/* 地图编号复玩 */}
+          {/* 地图/牌局编号复玩 */}
           <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 bg-[var(--surface-secondary)]/65 border border-[var(--border)] rounded-xl">
             <div>
-              <div className="text-xs font-semibold text-[var(--muted)]">本场地图编号</div>
+              <div className="text-xs font-semibold text-[var(--muted)]">
+                {isPuzzleSolo ? '本局牌局编号' : '本场地图编号'}
+              </div>
               <div className="text-sm font-mono-num font-bold text-[var(--foreground)] mt-0.5">
                 {result.mapCode}
               </div>
@@ -554,7 +715,7 @@ export function MatchResultsView({
               ) : (
                 <Copy className="w-3.5 h-3.5" aria-hidden="true" />
               )}
-              {copied ? '已复制编号' : '复制地图编号'}
+              {copied ? '已复制编号' : isPuzzleSolo ? '复制牌局编号' : '复制地图编号'}
             </Button>
           </div>
 
@@ -597,8 +758,20 @@ export function MatchResultsView({
                     : rec.result.players.find((p) =>
                         rec.result.winnerSlotIds.includes(p.slotId)
                       ) ?? null;
-                  const accentColor = winner?.colorHex ?? '#64748B';
-                  const outcomeText = rec.result.isTie
+                  const isRecFruitSort = rec.result.gameId === 'fruit-sort';
+                  const isRecSolo =
+                    rec.result.gameId === 'sheep-match' || isRecFruitSort || rec.result.players.length === 1;
+                  const recGameName = gameRegistry.get(rec.result.gameId)?.name ?? '对局';
+                  const accentColor = isRecSolo
+                    ? rec.result.winnerSlotIds.length > 0
+                      ? '#16A34A'
+                      : '#E11D48'
+                    : winner?.colorHex ?? '#64748B';
+                  const outcomeText = isRecSolo
+                    ? rec.result.winnerSlotIds.length > 0
+                      ? '通关'
+                      : '未通关'
+                    : rec.result.isTie
                     ? '平局'
                     : `${winner?.displayName ?? '胜方'} 胜`;
                   const recHasReplay = Boolean(
@@ -626,7 +799,19 @@ export function MatchResultsView({
 
                       <div className="min-w-0 flex-1 space-y-1.5">
                         <div className="flex items-center justify-between gap-2">
-                          {rec.result.players.length > 2 ? (
+                          {isRecSolo ? (
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <span className="text-xs font-bold text-[var(--foreground)] truncate">
+                                {recGameName}
+                              </span>
+                              <span className="text-[11px] font-mono-num text-[var(--muted)] shrink-0">
+                                {isRecFruitSort
+                                  ? `${rec.result.totalRounds}/9 列`
+                                  : `第 ${rec.result.totalRounds} 关`}{' '}
+                                · {p1?.score ?? 0}%
+                              </span>
+                            </div>
+                          ) : rec.result.players.length > 2 ? (
                             <div className="flex items-center gap-1.5 min-w-0">
                               <span className="text-xs font-bold text-[var(--foreground)] whitespace-nowrap">
                                 {rec.result.players.length} 席 AI 乱斗
@@ -688,7 +873,12 @@ export function MatchResultsView({
                         <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--muted)]">
                           <span className="font-mono-num truncate">
                             {idx === 0 ? '最新 · ' : ''}
-                            {rec.result.totalRounds} 回合 · {formatTime(rec.result.totalBattleSeconds)} ·{' '}
+                            {isRecSolo
+                              ? isRecFruitSort
+                                ? `${rec.result.totalRounds}/9 列`
+                                : `第 ${rec.result.totalRounds} 关`
+                              : `${rec.result.totalRounds} 回合`}{' '}
+                            · {formatTime(rec.result.totalBattleSeconds)} ·{' '}
                             {formatHistoryTimestamp(rec.completedAt)}
                           </span>
 
@@ -760,7 +950,7 @@ export function MatchResultsView({
                 className="min-h-[42px] font-semibold whitespace-nowrap shrink-0"
               >
                 <RotateCcw className="w-4 h-4" aria-hidden="true" />
-                复玩同一地形
+                {isPuzzleSolo ? '复玩同一牌局' : '复玩同一地形'}
               </Button>
               <Button
                 variant="primary"
@@ -769,7 +959,7 @@ export function MatchResultsView({
                 onPress={onPlayAgainNewMap}
                 className="min-h-[42px] px-5 font-bold whitespace-nowrap shrink-0 accent-solid-btn"
               >
-                再来一场（新地图）
+                {isPuzzleSolo ? '挑战新牌局' : '再来一场（新地图）'}
               </Button>
             </div>
           </div>

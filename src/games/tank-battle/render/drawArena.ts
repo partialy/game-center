@@ -251,14 +251,13 @@ export class TankBattleRenderer implements GameRenderer<TankWorldState> {
   }
 
   private drawFloor(ctx: CanvasRenderingContext2D, maze: MazeData): void {
-    // 战场外阴影框
-    ctx.save();
-    ctx.shadowColor = 'rgba(28, 33, 39, 0.14)';
-    ctx.shadowBlur = 18;
-    ctx.shadowOffsetY = 6;
+    // 战场外阴影框（用双层轻量化偏移投影替代每帧 shadowBlur，显著降低软件/移动端渲染耗时）
+    ctx.fillStyle = 'rgba(28, 33, 39, 0.06)';
+    ctx.fillRect(-6, 2, maze.width + 12, maze.height + 14);
+    ctx.fillStyle = 'rgba(28, 33, 39, 0.11)';
+    ctx.fillRect(-2, 4, maze.width + 4, maze.height + 7);
     ctx.fillStyle = '#F3EFE6';
     ctx.fillRect(0, 0, maze.width, maze.height);
-    ctx.restore();
 
     // 柔和网格纹理
     ctx.strokeStyle = 'rgba(38, 45, 53, 0.075)';

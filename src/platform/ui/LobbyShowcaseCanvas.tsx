@@ -1,4 +1,14 @@
 import { useEffect, useRef } from 'react';
+import { fruitSortGame } from '../../games/fruit-sort';
+import { findFruitSortHintMove } from '../../games/fruit-sort/levels/dealGenerator';
+import { FruitSortRenderer } from '../../games/fruit-sort/render/drawBoard';
+import { getDefaultFruitSortRules } from '../../games/fruit-sort/rules';
+import { FruitSortSession } from '../../games/fruit-sort/simulation/engine';
+import { sheepMatchGame } from '../../games/sheep-match';
+import { chooseSheepMatchAiAction } from '../../games/sheep-match/levels/aiPlanner';
+import { SheepMatchRenderer } from '../../games/sheep-match/render/drawBoard';
+import { getDefaultSheepRules } from '../../games/sheep-match/rules';
+import { SheepMatchSession } from '../../games/sheep-match/simulation/engine';
 import { stickmanDuelGame } from '../../games/stickman-duel';
 import { STICKMAN_BOT_MODELS } from '../../games/stickman-duel/ai/botScripts';
 import { StickmanDuelRenderer } from '../../games/stickman-duel/render/drawArena';
@@ -37,6 +47,12 @@ export function LobbyShowcaseCanvas({ kind, title }: LobbyShowcaseCanvasProps) {
     if (kind === 'stickman-duel') {
       return mountStickmanDuelDemo(canvas, ctx);
     }
+    if (kind === 'sheep-match') {
+      return mountSheepMatchDemo(canvas, ctx);
+    }
+    if (kind === 'fruit-sort') {
+      return mountFruitSortDemo(canvas, ctx);
+    }
     return mountProceduralCosmicDemo(canvas, ctx, kind);
   }, [kind]);
 
@@ -68,29 +84,7 @@ function mountTankBattleDemo(
     targetScore: 99,
   };
 
-  const session = new TankBattleSession({
-    gameId: 'tank-battle',
-    rulesVersion: tankBattleGame.rulesVersion,
-    rules: demoRules,
-    players: [
-      {
-        slotId: 'p1',
-        displayName: 'RED',
-        rawName: 'RED',
-        colorHex: '#E04B32',
-        bindings: tankBattleGame.defaultBindingsBySlot.p1,
-      },
-      {
-        slotId: 'p2',
-        displayName: 'BLUE',
-        rawName: 'BLUE',
-        colorHex: '#2F74E0',
-        bindings: tankBattleGame.defaultBindingsBySlot.p2,
-      },
-    ],
-    sessionSeed: 0x20261125,
-  });
-
+  let session: TankBattleSession | null = null;
   const renderer = new TankBattleRenderer();
 
   const syncSize = () => {
@@ -100,7 +94,7 @@ function mountTankBattleDemo(
     const rawH = parent.clientHeight || parent.getBoundingClientRect().height;
     const w = Math.max(240, Math.floor(rawW));
     const h = Math.max(180, Math.floor(rawH));
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
     const nextW = Math.round(w * dpr);
     const nextH = Math.round(h * dpr);
     if (canvas.width !== nextW || canvas.height !== nextH) {
@@ -108,19 +102,30 @@ function mountTankBattleDemo(
       canvas.height = nextH;
     }
     renderer.resize(w, h, dpr);
-    renderer.render(ctx, session.getWorldState(), 0);
+    if (session) {
+      renderer.render(ctx, session.getWorldState(), 0);
+    } else {
+      ctx.save();
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.fillStyle = '#EAE4D7';
+      ctx.fillRect(0, 0, w, h);
+      ctx.restore();
+    }
   };
 
   syncSize();
   const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(syncSize) : null;
   if (ro && canvas.parentElement) ro.observe(canvas.parentElement);
 
+  let disposed = false;
   let rafId = 0;
+  let initTimerId = 0;
   let lastTs: number | null = null;
   let acc = 0;
   let tick = 0;
 
   const loop = (ts: number) => {
+    if (disposed || !session) return;
     if (lastTs === null) lastTs = ts;
     const dt = Math.min(0.05, Math.max(0, (ts - lastTs) / 1000));
     lastTs = ts;
@@ -159,8 +164,37 @@ function mountTankBattleDemo(
     rafId = window.requestAnimationFrame(loop);
   };
 
-  rafId = window.requestAnimationFrame(loop);
+  initTimerId = window.setTimeout(() => {
+    if (disposed) return;
+    session = new TankBattleSession({
+      gameId: 'tank-battle',
+      rulesVersion: tankBattleGame.rulesVersion,
+      rules: demoRules,
+      players: [
+        {
+          slotId: 'p1',
+          displayName: 'RED',
+          rawName: 'RED',
+          colorHex: '#E04B32',
+          bindings: tankBattleGame.defaultBindingsBySlot.p1,
+        },
+        {
+          slotId: 'p2',
+          displayName: 'BLUE',
+          rawName: 'BLUE',
+          colorHex: '#2F74E0',
+          bindings: tankBattleGame.defaultBindingsBySlot.p2,
+        },
+      ],
+      sessionSeed: 0x20261125,
+    });
+    syncSize();
+    rafId = window.requestAnimationFrame(loop);
+  }, 45);
+
   return () => {
+    disposed = true;
+    window.clearTimeout(initTimerId);
     window.cancelAnimationFrame(rafId);
     ro?.disconnect();
   };
@@ -180,34 +214,10 @@ function mountStickmanDuelDemo(
     dropIntervalMaxSeconds: 5.5,
   };
 
-  const session = new StickmanDuelSession({
-    gameId: 'stickman-duel',
-    rulesVersion: stickmanDuelGame.rulesVersion,
-    rules: demoRules,
-    players: [
-      {
-        slotId: 'p1',
-        displayName: 'BLADE',
-        rawName: 'BLADE',
-        colorHex: '#38BDF8',
-        bindings: stickmanDuelGame.defaultBindingsBySlot.p1,
-        controller: 'ai',
-      },
-      {
-        slotId: 'p2',
-        displayName: 'EMBER',
-        rawName: 'EMBER',
-        colorHex: '#F97316',
-        bindings: stickmanDuelGame.defaultBindingsBySlot.p2,
-        controller: 'ai',
-      },
-    ],
-    sessionSeed: 0x20261127,
-  });
-
+  let session: StickmanDuelSession | null = null;
   const botModel = STICKMAN_BOT_MODELS[3] ?? STICKMAN_BOT_MODELS[0];
-  const p1Bot = botModel.createAgent(101);
-  const p2Bot = botModel.createAgent(202);
+  let p1Bot: ReturnType<typeof botModel.createAgent> | null = null;
+  let p2Bot: ReturnType<typeof botModel.createAgent> | null = null;
   const renderer = new StickmanDuelRenderer();
 
   const syncSize = () => {
@@ -217,7 +227,7 @@ function mountStickmanDuelDemo(
     const rawH = parent.clientHeight || parent.getBoundingClientRect().height;
     const w = Math.max(240, Math.floor(rawW));
     const h = Math.max(180, Math.floor(rawH));
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
     const nextW = Math.round(w * dpr);
     const nextH = Math.round(h * dpr);
     if (canvas.width !== nextW || canvas.height !== nextH) {
@@ -225,7 +235,18 @@ function mountStickmanDuelDemo(
       canvas.height = nextH;
     }
     renderer.resize(w, h, dpr);
-    renderer.render(ctx, session.getWorldState(), 0);
+    if (session) {
+      renderer.render(ctx, session.getWorldState(), 0);
+    } else {
+      ctx.save();
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      const grad = ctx.createLinearGradient(0, 0, 0, h);
+      grad.addColorStop(0, '#0E172A');
+      grad.addColorStop(1, '#1E293B');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, w, h);
+      ctx.restore();
+    }
   };
 
   syncSize();
@@ -250,11 +271,14 @@ function mountStickmanDuelDemo(
     return states;
   };
 
+  let disposed = false;
   let rafId = 0;
+  let initTimerId = 0;
   let lastTs: number | null = null;
   let acc = 0;
 
   const loop = (ts: number) => {
+    if (disposed || !session || !p1Bot || !p2Bot) return;
     if (lastTs === null) lastTs = ts;
     const dt = Math.min(0.05, Math.max(0, (ts - lastTs) / 1000));
     lastTs = ts;
@@ -279,8 +303,41 @@ function mountStickmanDuelDemo(
     rafId = window.requestAnimationFrame(loop);
   };
 
-  rafId = window.requestAnimationFrame(loop);
+  initTimerId = window.setTimeout(() => {
+    if (disposed) return;
+    session = new StickmanDuelSession({
+      gameId: 'stickman-duel',
+      rulesVersion: stickmanDuelGame.rulesVersion,
+      rules: demoRules,
+      players: [
+        {
+          slotId: 'p1',
+          displayName: 'BLADE',
+          rawName: 'BLADE',
+          colorHex: '#38BDF8',
+          bindings: stickmanDuelGame.defaultBindingsBySlot.p1,
+          controller: 'ai',
+        },
+        {
+          slotId: 'p2',
+          displayName: 'EMBER',
+          rawName: 'EMBER',
+          colorHex: '#F97316',
+          bindings: stickmanDuelGame.defaultBindingsBySlot.p2,
+          controller: 'ai',
+        },
+      ],
+      sessionSeed: 0x20261127,
+    });
+    p1Bot = botModel.createAgent(101);
+    p2Bot = botModel.createAgent(202);
+    syncSize();
+    rafId = window.requestAnimationFrame(loop);
+  }, 45);
+
   return () => {
+    disposed = true;
+    window.clearTimeout(initTimerId);
     window.cancelAnimationFrame(rafId);
     ro?.disconnect();
   };
@@ -289,7 +346,7 @@ function mountStickmanDuelDemo(
 function mountProceduralCosmicDemo(
   canvas: HTMLCanvasElement,
   ctx: CanvasRenderingContext2D,
-  kind: Exclude<LobbyPreviewKind, 'tank-battle' | 'stickman-duel'>
+  kind: Exclude<LobbyPreviewKind, 'tank-battle' | 'stickman-duel' | 'sheep-match' | 'fruit-sort'>
 ): () => void {
   let width = 640;
   let height = 420;
@@ -619,3 +676,259 @@ function drawGravityLabyrinthDemo(
     ctx.restore();
   }
 }
+
+function mountSheepMatchDemo(
+  canvas: HTMLCanvasElement,
+  ctx: CanvasRenderingContext2D
+): () => void {
+  let demoSeed = 0x20261128;
+  const createDemoSession = (seed: number) =>
+    new SheepMatchSession({
+      gameId: 'sheep-match',
+      rulesVersion: sheepMatchGame.rulesVersion,
+      rules: { ...getDefaultSheepRules(), startingLevel: 2, mapCode: 'DEMO-888' },
+      players: [
+        {
+          slotId: 'p1',
+          displayName: 'MEEH',
+          rawName: 'MEEH',
+          colorHex: '#65A30D',
+          bindings: sheepMatchGame.defaultBindingsBySlot.p1,
+          controller: 'human',
+        },
+      ],
+      sessionSeed: seed,
+    });
+
+  let session: SheepMatchSession | null = null;
+  const renderer = new SheepMatchRenderer();
+
+  const syncSize = () => {
+    const parent = canvas.parentElement;
+    if (!parent) return;
+    const rawW = parent.clientWidth || parent.getBoundingClientRect().width;
+    const rawH = parent.clientHeight || parent.getBoundingClientRect().height;
+    const w = Math.max(240, Math.floor(rawW));
+    const h = Math.max(180, Math.floor(rawH));
+    const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+    const nextW = Math.round(w * dpr);
+    const nextH = Math.round(h * dpr);
+    if (canvas.width !== nextW || canvas.height !== nextH) {
+      canvas.width = nextW;
+      canvas.height = nextH;
+    }
+    renderer.resize(w, h, dpr);
+    if (session) {
+      renderer.render(ctx, session.getWorldState(), 0);
+    } else {
+      ctx.save();
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      const grad = ctx.createLinearGradient(0, 0, 0, h);
+      grad.addColorStop(0, '#C7F680');
+      grad.addColorStop(1, '#B9EE6D');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, w, h);
+      ctx.restore();
+    }
+  };
+
+  syncSize();
+  const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(syncSize) : null;
+  if (ro && canvas.parentElement) ro.observe(canvas.parentElement);
+
+  const idleInput = createStaticInputFrame({});
+  let disposed = false;
+  let rafId = 0;
+  let initTimerId = 0;
+  let lastTs: number | null = null;
+  let acc = 0;
+  let pickTimer = 0.55;
+  let resetTimer = 0;
+
+  const loop = (ts: number) => {
+    if (disposed || !session) return;
+    if (lastTs === null) lastTs = ts;
+    const dt = Math.min(0.05, Math.max(0, (ts - lastTs) / 1000));
+    lastTs = ts;
+    acc += dt;
+
+    while (acc >= 1 / 60) {
+      session.step(1 / 60, idleInput);
+      const world = session.getWorldState();
+
+      if (world.outcome === 'playing') {
+        pickTimer -= 1 / 60;
+        if (pickTimer <= 0 && !world.tray.some((s) => s.matching)) {
+          pickTimer = 0.58;
+          const decision = chooseSheepMatchAiAction(world, { timeBudgetMs: 6 });
+          if (decision?.kind === 'pick') {
+            session.pickTileById(decision.tileId, true);
+          } else if (decision?.kind === 'tool') {
+            session.useTool(decision.tool, true);
+          }
+        }
+      } else {
+        resetTimer += 1 / 60;
+        if (resetTimer >= 1.4) {
+          resetTimer = 0;
+          demoSeed = (demoSeed + 7919) >>> 0;
+          session = createDemoSession(demoSeed);
+        }
+      }
+      acc -= 1 / 60;
+    }
+
+    renderer.render(ctx, session.getWorldState(), dt);
+    rafId = window.requestAnimationFrame(loop);
+  };
+
+  // 延迟到首帧草地背景绘制后再初始化 225 张牌局，保证左侧录像带滚动丝滑零卡顿
+  initTimerId = window.setTimeout(() => {
+    if (disposed) return;
+    session = createDemoSession(demoSeed);
+    syncSize();
+    rafId = window.requestAnimationFrame(loop);
+  }, 45);
+
+  return () => {
+    disposed = true;
+    window.clearTimeout(initTimerId);
+    window.cancelAnimationFrame(rafId);
+    ro?.disconnect();
+  };
+}
+
+function mountFruitSortDemo(
+  canvas: HTMLCanvasElement,
+  ctx: CanvasRenderingContext2D
+): () => void {
+  let demoSeed = 0x20261129;
+  const createDemoSession = (seed: number) =>
+    new FruitSortSession({
+      gameId: 'fruit-sort',
+      rulesVersion: fruitSortGame.rulesVersion,
+      rules: { ...getDefaultFruitSortRules(), mapCode: 'DEMO-SORT' },
+      players: [
+        {
+          slotId: 'p1',
+          displayName: 'SORT',
+          rawName: 'SORT',
+          colorHex: '#2563EB',
+          bindings: fruitSortGame.defaultBindingsBySlot.p1,
+          controller: 'human',
+        },
+      ],
+      sessionSeed: seed,
+    });
+
+  let session: FruitSortSession | null = null;
+  const renderer = new FruitSortRenderer();
+
+  const syncSize = () => {
+    const parent = canvas.parentElement;
+    if (!parent) return;
+    const rawW = parent.clientWidth || parent.getBoundingClientRect().width;
+    const rawH = parent.clientHeight || parent.getBoundingClientRect().height;
+    const w = Math.max(240, Math.floor(rawW));
+    const h = Math.max(180, Math.floor(rawH));
+    const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+    const nextW = Math.round(w * dpr);
+    const nextH = Math.round(h * dpr);
+    if (canvas.width !== nextW || canvas.height !== nextH) {
+      canvas.width = nextW;
+      canvas.height = nextH;
+    }
+    renderer.resize(w, h, dpr);
+    if (session) {
+      renderer.render(ctx, session.getWorldState(), 0);
+    } else {
+      ctx.save();
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      const grad = ctx.createLinearGradient(0, 0, 0, h);
+      grad.addColorStop(0, '#F1EEE6');
+      grad.addColorStop(1, '#E5E0D4');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, w, h);
+      ctx.restore();
+    }
+  };
+
+  syncSize();
+  const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(syncSize) : null;
+  if (ro && canvas.parentElement) ro.observe(canvas.parentElement);
+
+  const idleInput = createStaticInputFrame({});
+  let disposed = false;
+  let rafId = 0;
+  let initTimerId = 0;
+  let lastTs: number | null = null;
+  let acc = 0;
+  let moveTimer = 0.6;
+  let resetTimer = 0;
+  let pendingMove: ReturnType<typeof findFruitSortHintMove> = null;
+
+  const loop = (ts: number) => {
+    if (disposed || !session) return;
+    if (lastTs === null) lastTs = ts;
+    const dt = Math.min(0.05, Math.max(0, (ts - lastTs) / 1000));
+    lastTs = ts;
+    acc += dt;
+
+    while (acc >= 1 / 60) {
+      session.step(1 / 60, idleInput);
+      const world = session.getWorldState();
+
+      if (world.outcome === 'playing' && world.movesCount < 45) {
+        moveTimer -= 1 / 60;
+        if (moveTimer <= 0) {
+          if (!pendingMove) {
+            pendingMove = findFruitSortHintMove(world.columns, world.buffers, {
+              beamWidth: 24,
+              maxSteps: 18,
+              timeBudgetMs: 14,
+            });
+            if (pendingMove) {
+              session.clickLocation(pendingMove.from);
+              moveTimer = 0.35;
+            } else {
+              moveTimer = 0.8;
+            }
+          } else {
+            session.clickLocation(pendingMove.to);
+            pendingMove = null;
+            moveTimer = 0.65;
+          }
+        }
+      } else {
+        resetTimer += 1 / 60;
+        if (resetTimer >= 1.5) {
+          resetTimer = 0;
+          pendingMove = null;
+          demoSeed = (demoSeed + 7919) >>> 0;
+          session = createDemoSession(demoSeed);
+        }
+      }
+      acc -= 1 / 60;
+    }
+
+    renderer.render(ctx, session.getWorldState(), dt);
+    rafId = window.requestAnimationFrame(loop);
+  };
+
+  // 延迟到首帧绘制后再生成演示牌局，避免左侧滚轮快速扫过时阻塞过渡动画
+  initTimerId = window.setTimeout(() => {
+    if (disposed) return;
+    session = createDemoSession(demoSeed);
+    syncSize();
+    rafId = window.requestAnimationFrame(loop);
+  }, 45);
+
+  return () => {
+    disposed = true;
+    window.clearTimeout(initTimerId);
+    window.cancelAnimationFrame(rafId);
+    ro?.disconnect();
+  };
+}
+
+
