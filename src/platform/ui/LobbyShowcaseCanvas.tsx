@@ -398,7 +398,11 @@ function mountProceduralCosmicDemo(
       ctx.stroke();
     }
 
-    if (kind === 'orbital-pong') {
+    if (kind === 'chroma-runner') {
+      drawChromaRunnerDemo(ctx, width, height, t);
+    } else if (kind === 'arrow-sword') {
+      drawArrowSwordDemo(ctx, width, height, t);
+    } else if (kind === 'orbital-pong') {
       drawOrbitalPongDemo(ctx, width, height, t, dt, pongState);
     } else {
       drawGravityLabyrinthDemo(ctx, width, height, t);
@@ -675,6 +679,276 @@ function drawGravityLabyrinthDemo(
     ctx.fill();
     ctx.restore();
   }
+}
+
+function drawChromaRunnerDemo(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  t: number
+): void {
+  // 伪 2.5D 向屏幕纵深倾斜 15° 的冷暖光能实验室赛道预览
+  const tiltRad = (15 * Math.PI) / 180;
+  const speed = 155;
+  const scroll = t * speed;
+  const originX = w * 0.48;
+  const originY = h * 0.66;
+
+  // 背景实验室纵深拱门
+  const archSpan = 135;
+  const archOffset = scroll % archSpan;
+  for (let i = -2; i < 8; i += 1) {
+    const dist = i * archSpan - archOffset;
+    const ax = originX + dist * Math.cos(tiltRad);
+    const ay = originY - dist * Math.sin(tiltRad) * 0.58;
+    const scale = Math.max(0.45, 1 - dist / (w * 1.45));
+    const archH = 195 * scale;
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.22)';
+    ctx.lineWidth = Math.max(1.8, 4.5 * scale);
+    ctx.beginPath();
+    ctx.moveTo(ax - 24 * scale, ay + 65 * scale);
+    ctx.lineTo(ax - 24 * scale, ay - archH);
+    ctx.lineTo(ax + 44 * scale, ay - archH);
+    ctx.stroke();
+
+    // 顶灯条（冷青与暖金交替）
+    ctx.strokeStyle = i % 2 === 0 ? 'rgba(34, 211, 238, 0.52)' : 'rgba(245, 158, 11, 0.52)';
+    ctx.lineWidth = Math.max(2.2, 4 * scale);
+    ctx.beginPath();
+    ctx.moveTo(ax - 12 * scale, ay - archH + 6 * scale);
+    ctx.lineTo(ax + 34 * scale, ay - archH + 6 * scale);
+    ctx.stroke();
+  }
+
+  // 分段双色平台序列（沿 15° 透视线持续推进）
+  const segPitch = 195;
+  const segIndexStart = Math.floor(scroll / segPitch) - 2;
+  const project = (worldX: number, worldY: number) => {
+    const rel = worldX - scroll;
+    const depthScale = Math.max(0.5, 1 - rel / (w * 1.85));
+    const sx = originX + rel * Math.cos(tiltRad);
+    const sy = originY - rel * Math.sin(tiltRad) * 0.54 - worldY * depthScale;
+    return { x: sx, y: sy, s: depthScale };
+  };
+
+  for (let idx = segIndexStart; idx <= segIndexStart + 7; idx += 1) {
+    const xStart = idx * segPitch;
+    const len = 132 + ((idx * 37) & 31);
+    const elev = ((idx % 3) - 1) * 34;
+    const isCyan = idx % 2 === 0;
+    const p1 = project(xStart, elev);
+    const p2 = project(xStart + len, elev);
+    const thickness = 14 * p1.s;
+    const sideDepthX = 20 * p1.s;
+    const sideDepthY = -11 * p1.s;
+
+    // 平台顶面（伪 2.5D 平行四边形）
+    ctx.fillStyle = isCyan ? 'rgba(14, 116, 144, 0.85)' : 'rgba(180, 83, 9, 0.85)';
+    ctx.beginPath();
+    ctx.moveTo(p1.x, p1.y);
+    ctx.lineTo(p2.x, p2.y);
+    ctx.lineTo(p2.x + sideDepthX, p2.y + sideDepthY);
+    ctx.lineTo(p1.x + sideDepthX, p1.y + sideDepthY);
+    ctx.closePath();
+    ctx.fill();
+
+    // 平台前立面
+    ctx.fillStyle = '#151F30';
+    ctx.beginPath();
+    ctx.moveTo(p1.x, p1.y);
+    ctx.lineTo(p2.x, p2.y);
+    ctx.lineTo(p2.x, p2.y + thickness);
+    ctx.lineTo(p1.x, p1.y + thickness);
+    ctx.closePath();
+    ctx.fill();
+
+    // 高亮极性灯带
+    ctx.strokeStyle = isCyan ? '#22D3EE' : '#F59E0B';
+    ctx.lineWidth = Math.max(2, 3.2 * p1.s);
+    ctx.beginPath();
+    ctx.moveTo(p1.x, p1.y);
+    ctx.lineTo(p2.x, p2.y);
+    ctx.stroke();
+
+    // 悬浮金币
+    const coinPt = project(xStart + len * 0.55, elev + 36 + Math.sin(t * 4 + idx) * 5);
+    ctx.fillStyle = '#F59E0B';
+    ctx.beginPath();
+    ctx.ellipse(coinPt.x, coinPt.y, 5.5 * coinPt.s, 7.5 * coinPt.s, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#FEF3C7';
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+  }
+
+  // 火柴人主角（随当前脚下段自动匹配冷青/暖金并做出奔跑与跳跃姿态）
+  const activeIdx = Math.floor((scroll + 40) / segPitch);
+  const localFrac = (((scroll + 40) % segPitch) + segPitch) % segPitch / segPitch;
+  const activeCyan = activeIdx % 2 === 0;
+  const baseElev = ((activeIdx % 3) - 1) * 34;
+  const jumpArc = localFrac > 0.65 ? Math.sin(((localFrac - 0.65) / 0.35) * Math.PI) * 56 : 0;
+  const runnerPt = project(scroll + 40, baseElev + jumpArc);
+  const runnerColor = activeCyan ? '#22D3EE' : '#F59E0B';
+  const runnerBright = activeCyan ? '#ECFEFF' : '#FEF3C7';
+
+  // 极性光晕
+  const glow = ctx.createRadialGradient(
+    runnerPt.x,
+    runnerPt.y - 26,
+    4,
+    runnerPt.x,
+    runnerPt.y - 26,
+    38
+  );
+  glow.addColorStop(0, activeCyan ? 'rgba(34, 211, 238, 0.42)' : 'rgba(245, 158, 11, 0.42)');
+  glow.addColorStop(1, 'rgba(0, 0, 0, 0)');
+  ctx.fillStyle = glow;
+  ctx.beginPath();
+  ctx.arc(runnerPt.x, runnerPt.y - 26, 38, 0, Math.PI * 2);
+  ctx.fill();
+
+  // 关节火柴人轮廓
+  const stride = t * 14;
+  const hipX = runnerPt.x;
+  const hipY = runnerPt.y - 22;
+  const shoulderX = hipX + 6;
+  const shoulderY = hipY - 19;
+  ctx.strokeStyle = runnerColor;
+  ctx.lineWidth = 4.2;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  // 躯干
+  ctx.moveTo(hipX, hipY);
+  ctx.lineTo(shoulderX, shoulderY);
+  // 双腿摆动
+  ctx.moveTo(hipX, hipY);
+  ctx.lineTo(hipX + Math.sin(stride) * 14, hipY + 12);
+  ctx.lineTo(hipX + Math.sin(stride - 0.6) * 18, hipY + 22);
+  ctx.moveTo(hipX, hipY);
+  ctx.lineTo(hipX - Math.sin(stride) * 14, hipY + 12);
+  ctx.lineTo(hipX - Math.sin(stride - 0.6) * 18, hipY + 22);
+  // 双臂摆动
+  ctx.moveTo(shoulderX, shoulderY);
+  ctx.lineTo(shoulderX - Math.sin(stride) * 13, shoulderY + 13);
+  ctx.moveTo(shoulderX, shoulderY);
+  ctx.lineTo(shoulderX + Math.sin(stride) * 13, shoulderY + 11);
+  ctx.stroke();
+
+  // 发光头盔
+  ctx.fillStyle = runnerBright;
+  ctx.beginPath();
+  ctx.arc(shoulderX + 2, shoulderY - 9, 7, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = runnerColor;
+  ctx.lineWidth = 2;
+  ctx.stroke();
+}
+
+function drawArrowSwordDemo(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  t: number
+): void {
+  // 黄金黄昏石城三车道纵深预览（箭雨、飞剑、随机属性门与 Boss 剪影）
+  const skyGrad = ctx.createLinearGradient(0, 0, 0, h * 0.62);
+  skyGrad.addColorStop(0, '#1B2B4B');
+  skyGrad.addColorStop(0.55, '#4A6E94');
+  skyGrad.addColorStop(1, '#E6BA82');
+  ctx.fillStyle = skyGrad;
+  ctx.fillRect(0, 0, w, h * 0.62);
+
+  const vpX = w * 0.5;
+  const vpY = h * 0.28;
+  const nearHalfW = w * 0.44;
+  const farHalfW = w * 0.1;
+
+  // 三车道透视石桥
+  ctx.fillStyle = '#9D8E78';
+  ctx.beginPath();
+  ctx.moveTo(vpX - farHalfW, vpY);
+  ctx.lineTo(vpX + farHalfW, vpY);
+  ctx.lineTo(vpX + nearHalfW, h);
+  ctx.lineTo(vpX - nearHalfW, h);
+  ctx.closePath();
+  ctx.fill();
+
+  // 车道分隔线
+  ctx.strokeStyle = 'rgba(251, 191, 36, 0.55)';
+  ctx.lineWidth = 2;
+  for (const frac of [-1 / 3, 1 / 3]) {
+    ctx.beginPath();
+    ctx.moveTo(vpX + farHalfW * frac, vpY);
+    ctx.lineTo(vpX + nearHalfW * frac, h);
+    ctx.stroke();
+  }
+
+  // 横向滚动石砖纹
+  for (let i = 0; i < 8; i += 1) {
+    const p = ((i / 8) + (t * 0.45) % 1) % 1;
+    const ease = p * p;
+    const y = vpY + (h - vpY) * ease;
+    const half = farHalfW + (nearHalfW - farHalfW) * ease;
+    ctx.strokeStyle = 'rgba(42, 34, 28, 0.28)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(vpX - half, y);
+    ctx.lineTo(vpX + half, y);
+    ctx.stroke();
+  }
+
+  // 两扇随机属性门（左蓝正向 / 右红强化）
+  const gateP = ((t * 0.32) % 0.72) + 0.16;
+  const gEase = gateP * gateP;
+  const gy = vpY + (h - vpY) * gEase;
+  const gScale = 0.35 + gEase * 0.85;
+  const laneSpread = (farHalfW + (nearHalfW - farHalfW) * gEase) * 0.66;
+
+  const gates = [
+    { x: vpX - laneSpread, color: '#38BDF8', bg: 'rgba(14, 116, 144, 0.55)', label: '箭矢 +1' },
+    { x: vpX + laneSpread, color: '#F59E0B', bg: 'rgba(180, 83, 9, 0.55)', label: '飞剑 +1' },
+  ];
+  for (const g of gates) {
+    const gw = 54 * gScale;
+    const gh = 48 * gScale;
+    ctx.fillStyle = g.bg;
+    ctx.strokeStyle = g.color;
+    ctx.lineWidth = Math.max(1.5, 2.6 * gScale);
+    ctx.fillRect(g.x - gw * 0.5, gy - gh, gw, gh);
+    ctx.strokeRect(g.x - gw * 0.5, gy - gh, gw, gh);
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = `800 ${Math.max(9, Math.round(13 * gScale))}px sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.fillText(g.label, g.x, gy - gh * 0.46);
+  }
+
+  // 飞射的金色箭矢与蓝色飞剑
+  const heroLane = Math.sin(t * 1.4) > 0.25 ? 1 : Math.sin(t * 1.4) < -0.25 ? -1 : 0;
+  const heroX = vpX + heroLane * nearHalfW * 0.52;
+  const heroY = h * 0.86;
+
+  for (let i = 0; i < 4; i += 1) {
+    const ap = ((t * 1.9 + i * 0.25) % 1);
+    const ay = heroY - 22 - ap * (heroY - vpY - 20);
+    const ax = heroX + (vpX - heroX) * ap * 0.55;
+    ctx.strokeStyle = i % 2 === 0 ? '#FDE047' : '#38BDF8';
+    ctx.lineWidth = i % 2 === 0 ? 3 : 4;
+    ctx.beginPath();
+    ctx.moveTo(ax, ay);
+    ctx.lineTo(ax, ay - 16 * (1 - ap * 0.45));
+    ctx.stroke();
+  }
+
+  // 底部英雄剪影与光弓
+  ctx.fillStyle = '#1E3A6D';
+  ctx.beginPath();
+  ctx.arc(heroX, heroY - 12, 13, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#F5B841';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.arc(heroX, heroY - 20, 16, Math.PI * 1.15, Math.PI * 1.85);
+  ctx.stroke();
 }
 
 function mountSheepMatchDemo(

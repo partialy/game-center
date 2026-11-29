@@ -44,6 +44,17 @@ import {
   FruitSortOutcomeOverlay,
   FruitSortTopBar,
 } from '../../games/fruit-sort/ui/FruitSortHud';
+import type { ChromaRunnerSession } from '../../games/chroma-runner/simulation/engine';
+import type { ChromaRunnerWorld } from '../../games/chroma-runner/types';
+import {
+  ChromaRunnerDesktopHint,
+  ChromaRunnerOutcomeOverlay,
+  ChromaRunnerTopHud,
+  ChromaRunnerTouchOverlay,
+} from '../../games/chroma-runner/ui/ChromaRunnerHud';
+import type { ArrowSwordSession } from '../../games/arrow-sword/simulation/engine';
+import type { ArrowSwordWorld } from '../../games/arrow-sword/types';
+import { ArrowSwordHud } from '../../games/arrow-sword/ui/ArrowSwordHud';
 
 interface GameViewportProps<TRules = Record<string, unknown>, TWorld = unknown> {
   game: GameDefinition<TRules, TWorld>;
@@ -79,6 +90,7 @@ export function GameViewport<TRules = Record<string, unknown>, TWorld = unknown>
   onPausedStateChange,
 }: GameViewportProps<TRules, TWorld>) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const threeContainerRef = useRef<HTMLDivElement | null>(null);
   const hostRef = useRef<SessionHost<TRules, TWorld> | null>(null);
   const perfCollectorRef = useRef<PerfMetricsCollector>(new PerfMetricsCollector());
   const {
@@ -108,6 +120,9 @@ export function GameViewport<TRules = Record<string, unknown>, TWorld = unknown>
   const onToggleDebugModeRef = useRef(onToggleDebugMode);
   onToggleDebugModeRef.current = onToggleDebugMode;
 
+  const isThreeJs = game.rendererType === 'threejs';
+  const isChromaRunner = game.id === 'chroma-runner';
+  const isArrowSword = game.id === 'arrow-sword';
   const isSheepMatch = game.id === 'sheep-match';
   const isFruitSort = game.id === 'fruit-sort';
   const isSoloPuzzleCanvas = isSheepMatch || isFruitSort;
@@ -117,25 +132,34 @@ export function GameViewport<TRules = Record<string, unknown>, TWorld = unknown>
   const [sheepHoveringTile, setSheepHoveringTile] = useState(false);
   const [fruitSortWorld, setFruitSortWorld] = useState<FruitSortWorld | null>(null);
   const [fruitSortHoveringTarget, setFruitSortHoveringTarget] = useState(false);
+  const [chromaWorld, setChromaWorld] = useState<ChromaRunnerWorld | null>(null);
+  const [arrowWorld, setArrowWorld] = useState<ArrowSwordWorld | null>(null);
+  const arrowSwipeStartRef = useRef<{ x: number; y: number } | null>(null);
   const [botStatuses, setBotStatuses] = useState<Record<PlayerSlotId, BotRuntimeStatus>>({});
   const [paused, setPaused] = useState(false);
   const [pauseReason, setPauseReason] = useState<string>('user');
   const [muted, setMuted] = useState(() => soundEngine.isMuted());
   const [copiedCode, setCopiedCode] = useState(false);
+  const [liveFps, setLiveFps] = useState(0);
+  const fpsWindowRef = useRef({ frames: 0, startMs: 0, lastReported: 0 });
   const [perfSnapshot, setPerfSnapshot] = useState<PerfSnapshot>(() =>
     perfCollectorRef.current.getSnapshot(false)
   );
 
   // 每场 snapshot 仅挂载一次 SessionHost；卸载时严格释放循环与事件监听（兼容 StrictMode）
   useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
+    const surface: HTMLCanvasElement | HTMLElement | null = isThreeJs
+      ? threeContainerRef.current
+      : canvasRef.current;
+    if (!surface) return;
 
     const collector = perfCollectorRef.current;
     collector.clear();
+    fpsWindowRef.current = { frames: 0, startMs: 0, lastReported: 0 };
+    setLiveFps(0);
     setBotStatuses({});
 
-    const host = new SessionHost(game, snapshot, canvas, {
+    const host = new SessionHost(game, snapshot, surface, {
       onHudUpdate: (nextHud) => {
         setHud(nextHud);
         if (snapshot.trainingMode && game.id === 'stickman-duel') {
@@ -150,12 +174,31 @@ export function GameViewport<TRules = Record<string, unknown>, TWorld = unknown>
           const sortSession = host.getSession() as unknown as FruitSortSession;
           setFruitSortWorld({ ...sortSession.getWorldState() });
         }
+        if (game.id === 'chroma-runner') {
+          const chromaSession = host.getSession() as unknown as ChromaRunnerSession;
+          const curWorld = chromaSession.getWorldState();
+          setChromaWorld({ ...curWorld, runner: { ...curWorld.runner } });
+        }
+        if (game.id === 'arrow-sword') {
+          const arrowSession = host.getSession() as unknown as ArrowSwordSession;
+          const curWorld = arrowSession.getWorldState();
+          setArrowWorld({
+            ...curWorld,
+            hero: { ...curWorld.hero },
+            stats: { ...curWorld.stats },
+            pendingChoices: [...curWorld.pendingChoices],
+            enemies: [...curWorld.enemies],
+            toast: curWorld.toast ? { ...curWorld.toast } : null,
+          });
+        }
       },
       onBotStatusUpdate: (statuses) => setBotStatuses(statuses),
       onPausedChange: (isPaused, reason) => {
         setPaused(isPaused);
         if (reason) setPauseReason(reason);
         collector.resetTiming();
+        fpsWindowRef.current.frames = 0;
+        fpsWindowRef.current.startMs = 0;
         if (debugModeRef.current) {
           setPerfSnapshot(collector.getSnapshot(isPaused));
         }
@@ -165,6 +208,24 @@ export function GameViewport<TRules = Record<string, unknown>, TWorld = unknown>
         onMatchFinishedRef.current(result);
       },
       onFrame: (timestampMs, simSteps, aiComputeMs) => {
+        // 轻量 400ms 滑动窗口计算实时 FPS，仅在整数 FPS 变化时刷新 HUD，零 60Hz 重渲染开销
+        const win = fpsWindowRef.current;
+        if (win.startMs === 0) {
+          win.startMs = timestampMs;
+          win.frames = 0;
+        } else {
+          win.frames += 1;
+          const elapsed = timestampMs - win.startMs;
+          if (elapsed >= 400) {
+            const nextFps = Math.min(240, Math.max(1, Math.round((win.frames * 1000) / elapsed)));
+            win.startMs = timestampMs;
+            win.frames = 0;
+            if (nextFps !== win.lastReported) {
+              win.lastReported = nextFps;
+              setLiveFps(nextFps);
+            }
+          }
+        }
         if (!debugModeRef.current) return;
         if (collector.recordFrame(timestampMs, simSteps, aiComputeMs)) {
           setPerfSnapshot(collector.getSnapshot(false));
@@ -197,6 +258,27 @@ export function GameViewport<TRules = Record<string, unknown>, TWorld = unknown>
       setFruitSortWorld(null);
       setFruitSortHoveringTarget(false);
     }
+    if (game.id === 'chroma-runner') {
+      const chromaSession = host.getSession() as unknown as ChromaRunnerSession;
+      const curWorld = chromaSession.getWorldState();
+      setChromaWorld({ ...curWorld, runner: { ...curWorld.runner } });
+    } else {
+      setChromaWorld(null);
+    }
+    if (game.id === 'arrow-sword') {
+      const arrowSession = host.getSession() as unknown as ArrowSwordSession;
+      const curWorld = arrowSession.getWorldState();
+      setArrowWorld({
+        ...curWorld,
+        hero: { ...curWorld.hero },
+        stats: { ...curWorld.stats },
+        pendingChoices: [...curWorld.pendingChoices],
+        enemies: [...curWorld.enemies],
+        toast: curWorld.toast ? { ...curWorld.toast } : null,
+      });
+    } else {
+      setArrowWorld(null);
+    }
     if (debugModeRef.current) {
       setPerfSnapshot(collector.getSnapshot(false));
     }
@@ -206,7 +288,124 @@ export function GameViewport<TRules = Record<string, unknown>, TWorld = unknown>
       host.destroy();
       hostRef.current = null;
     };
-  }, [game, snapshot]);
+  }, [game, snapshot, isThreeJs]);
+
+  // 光能跃迁桌面端便捷次选快捷键（W/↑ 跳跃，J/K/右Shift 切色，↓ 速降）
+  useEffect(() => {
+    if (!isChromaRunner || settingsOverlayOpen) return;
+    const aliasMap: Record<string, 'jump' | 'switchColor' | 'fastFall'> = {
+      KeyW: 'jump',
+      ArrowUp: 'jump',
+      ShiftRight: 'switchColor',
+      KeyJ: 'switchColor',
+      KeyK: 'switchColor',
+      ArrowDown: 'fastFall',
+    };
+    const activeAliases = new Set<string>();
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      const action = aliasMap[e.code];
+      if (!action) return;
+      const target = e.target;
+      if (
+        target instanceof HTMLElement &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      e.preventDefault();
+      if (e.repeat || paused) return;
+      activeAliases.add(e.code);
+      hostRef.current?.setVirtualActionPressed(action, true, false);
+    };
+
+    const onKeyUp = (e: KeyboardEvent) => {
+      const action = aliasMap[e.code];
+      if (!action || !activeAliases.has(e.code)) return;
+      activeAliases.delete(e.code);
+      hostRef.current?.setVirtualActionPressed(action, false, false);
+    };
+
+    const clearAliases = () => {
+      for (const code of activeAliases) {
+        const action = aliasMap[code];
+        if (action) hostRef.current?.setVirtualActionPressed(action, false, false);
+      }
+      activeAliases.clear();
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', clearAliases);
+    return () => {
+      clearAliases();
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', clearAliases);
+    };
+  }, [isChromaRunner, paused, settingsOverlayOpen]);
+
+  // 箭箭剑桌面端方向键别名（←/→ 移一格）与升级 3 选 1 快捷键（1 / 2 / 3）
+  useEffect(() => {
+    if (!isArrowSword || settingsOverlayOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.repeat || paused) return;
+      const target = e.target;
+      if (
+        target instanceof HTMLElement &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      const host = hostRef.current;
+      if (!host) return;
+      const arrowSession = host.getSession() as unknown as ArrowSwordSession;
+      const w = arrowSession.getWorldState();
+
+      if (w.pendingChoices.length > 0 && w.outcome === 'playing') {
+        const pickIdx =
+          e.code === 'Digit1' || e.code === 'Numpad1'
+            ? 0
+            : e.code === 'Digit2' || e.code === 'Numpad2'
+            ? 1
+            : e.code === 'Digit3' || e.code === 'Numpad3'
+            ? 2
+            : -1;
+        if (pickIdx >= 0 && w.pendingChoices[pickIdx]) {
+          e.preventDefault();
+          arrowSession.selectUpgrade(w.pendingChoices[pickIdx].id);
+          const next = arrowSession.getWorldState();
+          setArrowWorld({
+            ...next,
+            hero: { ...next.hero },
+            stats: { ...next.stats },
+            pendingChoices: [...next.pendingChoices],
+            enemies: [...next.enemies],
+            toast: next.toast ? { ...next.toast } : null,
+          });
+          host.syncHudNow();
+        }
+        return;
+      }
+
+      if (e.code === 'ArrowLeft') {
+        e.preventDefault();
+        arrowSession.stepLane(-1);
+      } else if (e.code === 'ArrowRight') {
+        e.preventDefault();
+        arrowSession.stepLane(1);
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isArrowSword, paused, settingsOverlayOpen]);
 
   // 开发者调试模式切换或暂停期间刷新内存快照
   useEffect(() => {
@@ -303,6 +502,8 @@ export function GameViewport<TRules = Record<string, unknown>, TWorld = unknown>
 
   const showTankVirtualControls =
     !isSoloPuzzleCanvas &&
+    !isChromaRunner &&
+    !isArrowSword &&
     !isAbxyGamepadGame &&
     virtualOverlayActive &&
     Boolean(primaryHumanConfig) &&
@@ -311,11 +512,20 @@ export function GameViewport<TRules = Record<string, unknown>, TWorld = unknown>
 
   const showAbxyGamepad =
     !isSoloPuzzleCanvas &&
+    !isChromaRunner &&
+    !isArrowSword &&
     isAbxyGamepadGame &&
     virtualOverlayActive &&
     Boolean(primaryHumanConfig) &&
     !settingsOverlayOpen &&
     !paused;
+
+  const showChromaTouchOverlay =
+    isChromaRunner &&
+    virtualOverlayActive &&
+    !settingsOverlayOpen &&
+    !paused &&
+    chromaWorld?.outcome === 'playing';
 
   useEffect(() => {
     if (!paused || settingsOverlayOpen) {
@@ -375,6 +585,54 @@ export function GameViewport<TRules = Record<string, unknown>, TWorld = unknown>
     const sortSession = host.getSession() as unknown as FruitSortSession;
     const result = sortSession.finishMatchAndReport();
     onMatchFinishedRef.current(result);
+  };
+
+  const handleRestartChromaRunner = () => {
+    const host = hostRef.current;
+    if (!host || !isChromaRunner) return;
+    const chromaSession = host.getSession() as unknown as ChromaRunnerSession;
+    chromaSession.restart(true);
+    const curWorld = chromaSession.getWorldState();
+    setChromaWorld({ ...curWorld, runner: { ...curWorld.runner } });
+    host.syncHudNow();
+  };
+
+  const syncArrowWorldFromSession = (arrowSession: ArrowSwordSession) => {
+    const curWorld = arrowSession.getWorldState();
+    setArrowWorld({
+      ...curWorld,
+      hero: { ...curWorld.hero },
+      stats: { ...curWorld.stats },
+      pendingChoices: [...curWorld.pendingChoices],
+      enemies: [...curWorld.enemies],
+      toast: curWorld.toast ? { ...curWorld.toast } : null,
+    });
+  };
+
+  const handleArrowStepLane = (delta: -1 | 1) => {
+    const host = hostRef.current;
+    if (!host || !isArrowSword || paused) return;
+    const arrowSession = host.getSession() as unknown as ArrowSwordSession;
+    arrowSession.stepLane(delta);
+  };
+
+  const handleArrowSelectUpgrade = (choiceId: string) => {
+    const host = hostRef.current;
+    if (!host || !isArrowSword) return;
+    const arrowSession = host.getSession() as unknown as ArrowSwordSession;
+    if (arrowSession.selectUpgrade(choiceId)) {
+      syncArrowWorldFromSession(arrowSession);
+      host.syncHudNow();
+    }
+  };
+
+  const handleRestartArrowSword = () => {
+    const host = hostRef.current;
+    if (!host || !isArrowSword) return;
+    const arrowSession = host.getSession() as unknown as ArrowSwordSession;
+    arrowSession.restart(true);
+    syncArrowWorldFromSession(arrowSession);
+    host.syncHudNow();
   };
 
   const resolveCanvasLogicalPoint = (
@@ -476,8 +734,31 @@ export function GameViewport<TRules = Record<string, unknown>, TWorld = unknown>
         />
       )}
 
-      {/* 全屏主画布舞台（横屏动作对战 100% 满屏无厚底栏） */}
+      {/* 全屏主画布舞台（横屏动作对战与 3D 跑酷 100% 满屏无厚底栏） */}
       <div className="relative flex-1 min-h-0 w-full">
+        {isThreeJs ? (
+          <div
+            ref={threeContainerRef}
+            data-testid="battle-canvas"
+            onPointerDown={(e) => {
+              if (!isArrowSword || paused) return;
+              arrowSwipeStartRef.current = { x: e.clientX, y: e.clientY };
+            }}
+            onPointerUp={(e) => {
+              if (!isArrowSword || paused || !arrowSwipeStartRef.current) return;
+              const dx = e.clientX - arrowSwipeStartRef.current.x;
+              const dy = e.clientY - arrowSwipeStartRef.current.y;
+              arrowSwipeStartRef.current = null;
+              if (Math.abs(dx) >= 34 && Math.abs(dx) > Math.abs(dy) * 1.15) {
+                handleArrowStepLane(dx > 0 ? 1 : -1);
+              }
+            }}
+            onPointerCancel={() => {
+              arrowSwipeStartRef.current = null;
+            }}
+            className="absolute inset-0 block w-full h-full touch-game-surface"
+          />
+        ) : (
         <canvas
           ref={canvasRef}
           data-testid="battle-canvas"
@@ -558,6 +839,7 @@ export function GameViewport<TRules = Record<string, unknown>, TWorld = unknown>
               : ''
           }`}
         />
+        )}
 
         {/* 开发者调试性能监控面板 */}
         {debugMode && (
@@ -570,8 +852,77 @@ export function GameViewport<TRules = Record<string, unknown>, TWorld = unknown>
           </div>
         )}
 
-        {/* 统一全屏电竞悬浮 HUD（横屏动作游戏在移动端与桌面端共用） */}
-        {!isSoloPuzzleCanvas && (
+        {/* 光能跃迁 3D 跑酷专属顶栏与左右半屏快触层 */}
+        {isChromaRunner && (
+          <>
+            <ChromaRunnerTopHud
+              world={chromaWorld}
+              fps={liveFps}
+              isDesktop={!isMobileOrTablet}
+              virtualPreviewActive={desktopVirtualControlsPreview}
+              muted={muted}
+              isFullscreen={isFullscreen}
+              canRequestFullscreen={canRequestFullscreen}
+              onToggleVirtualPreview={() =>
+                setDesktopVirtualControlsPreview(!desktopVirtualControlsPreview)
+              }
+              onToggleMute={handleToggleMute}
+              onToggleFullscreen={handleToggleFullscreen}
+              onTogglePause={handleTogglePause}
+            />
+
+            {showChromaTouchOverlay && chromaWorld && (
+              <ChromaRunnerTouchOverlay
+                polarity={chromaWorld.runner.color}
+                jumpsRemaining={chromaWorld.runner.jumpsRemaining}
+                isAirborne={!chromaWorld.runner.grounded}
+                opacityPercent={
+                  isMobileOrTablet ? virtualControlsOpacity : Math.max(60, virtualControlsOpacity)
+                }
+                onActionChange={(actionId, pressed) =>
+                  hostRef.current?.setVirtualActionPressed(actionId, pressed, false)
+                }
+              />
+            )}
+
+            {!isMobileOrTablet &&
+              !desktopVirtualControlsPreview &&
+              !paused &&
+              chromaWorld?.outcome === 'playing' && (
+                <ChromaRunnerDesktopHint polarity={chromaWorld.runner.color} />
+              )}
+
+            {!paused && chromaWorld && chromaWorld.outcome !== 'playing' && (
+              <ChromaRunnerOutcomeOverlay
+                world={chromaWorld}
+                onRetry={handleRestartChromaRunner}
+                onExitToHub={onExitToSetup}
+              />
+            )}
+          </>
+        )}
+
+        {/* 箭箭剑 3D 竖屏肉鸽专属 HUD 与升级 3 选 1 弹窗 */}
+        {isArrowSword && (
+          <ArrowSwordHud
+            world={arrowWorld}
+            fps={liveFps}
+            muted={muted}
+            isFullscreen={isFullscreen}
+            canRequestFullscreen={canRequestFullscreen}
+            isDesktop={!isMobileOrTablet}
+            onStepLane={handleArrowStepLane}
+            onSelectUpgrade={handleArrowSelectUpgrade}
+            onToggleMute={handleToggleMute}
+            onToggleFullscreen={handleToggleFullscreen}
+            onTogglePause={handleTogglePause}
+            onRestart={handleRestartArrowSword}
+            onExitToHub={onExitToSetup}
+          />
+        )}
+
+        {/* 统一全屏电竞悬浮 HUD（横屏动作对战游戏在移动端与桌面端共用） */}
+        {!isSoloPuzzleCanvas && !isChromaRunner && !isArrowSword && (
           <MobileArenaHud
             hud={hud}
             snapshot={snapshot as MatchLaunchSnapshot<unknown>}
@@ -748,7 +1099,7 @@ export function GameViewport<TRules = Record<string, unknown>, TWorld = unknown>
                 </div>
               )}
 
-              {!isAiSpectate && !isSoloPuzzleCanvas && Boolean(primaryHumanConfig) && (
+              {!isAiSpectate && !isSoloPuzzleCanvas && !isArrowSword && Boolean(primaryHumanConfig) && (
                 <div className="px-3.5 py-3 bg-[#0E121A] border border-white/10 rounded-xl space-y-3">
                   {!isMobileOrTablet && (
                     <button
@@ -781,7 +1132,7 @@ export function GameViewport<TRules = Record<string, unknown>, TWorld = unknown>
                     />
                   )}
 
-                  {!isAbxyGamepadGame && virtualOverlayActive && (
+                  {!isAbxyGamepadGame && !isChromaRunner && virtualOverlayActive && (
                     <button
                       type="button"
                       onClick={() => setEditingFireLayout(true)}
@@ -803,7 +1154,13 @@ export function GameViewport<TRules = Record<string, unknown>, TWorld = unknown>
                   className="min-h-[46px] font-extrabold !rounded-xl !bg-[#F5A524] !text-[#0B0D12]"
                 >
                   <Play className="w-4 h-4 fill-current" aria-hidden="true" />
-                  {isSoloPuzzleCanvas ? '继续闯关（Esc）' : '继续对战（Esc）'}
+                  {isSoloPuzzleCanvas
+                    ? '继续闯关（Esc）'
+                    : isChromaRunner
+                    ? '继续跑酷（Esc）'
+                    : isArrowSword
+                    ? '继续征途（Esc）'
+                    : '继续对战（Esc）'}
                 </Button>
 
                 <div className="grid grid-cols-3 gap-2 pt-0.5">

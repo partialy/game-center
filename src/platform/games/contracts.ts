@@ -454,7 +454,28 @@ export type SoundEventKind =
   | 'sheep_match'
   | 'sheep_tool'
   | 'sheep_fail'
-  | 'sheep_level_clear';
+  | 'sheep_level_clear'
+  | 'runner_jump'
+  | 'runner_double_jump'
+  | 'runner_switch'
+  | 'runner_fast_fall'
+  | 'runner_land'
+  | 'runner_coin'
+  | 'runner_boost'
+  | 'runner_death'
+  | 'runner_clear'
+  | 'arrow_shoot'
+  | 'arrow_sword_cast'
+  | 'arrow_step'
+  | 'arrow_hit'
+  | 'arrow_gate_good'
+  | 'arrow_gate_risk'
+  | 'arrow_levelup'
+  | 'arrow_boss_warn'
+  | 'arrow_boss_down'
+  | 'arrow_hurt'
+  | 'arrow_victory'
+  | 'arrow_defeat';
 
 export interface SessionStepResult {
   roundResult?: RoundResultEvent;
@@ -483,9 +504,22 @@ export interface GameSession<TWorld = unknown> {
   getMatchResult(): MatchResultEvent | null;
 }
 
+export type GameRendererType = 'canvas2d' | 'threejs';
+
 export interface GameRenderer<TWorld = unknown> {
+  /** 仅 Three.js 等独立容器渲染器需要：挂载至专属空 div 容器并初始化 WebGLRenderer */
+  mount?(container: HTMLElement): void;
   resize(cssWidth: number, cssHeight: number, dpr: number): void;
-  render(ctx: CanvasRenderingContext2D, world: TWorld, realDtSeconds: number): void;
+  render(
+    ctx: CanvasRenderingContext2D | null,
+    world: TWorld,
+    realDtSeconds: number,
+    interpolationAlpha?: number
+  ): void;
+  /** 可选：自定义下一帧调度器（例如软件 WebGL 使用 fenceSync + afterDraw 防阻塞） */
+  scheduleNextFrame?(cb: () => void): () => void;
+  /** 可选：卸载时释放 WebGLRenderer、几何、材质与纹理资源 */
+  dispose?(): void;
   /** 可选：由平台在 F3 开发者调试模式切换时开启/关闭战场战术调试叠加层 */
   setDebugMode?(enabled: boolean): void;
 }
@@ -507,6 +541,8 @@ export interface GameDefinition<TRules = Record<string, unknown>, TWorld = unkno
   description: string;
   /** 游戏适配方向：横屏动作对战或竖屏单人益智（默认 landscape） */
   orientation?: GameOrientation;
+  /** 渲染引擎类型：默认 Canvas 2D，支持 Three.js WebGL 3D 场景 */
+  rendererType?: GameRendererType;
   minPlayers: number;
   maxPlayers: number;
   defaultPlayerCount: number;

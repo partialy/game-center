@@ -229,11 +229,14 @@ export class SessionHost<TRules = Record<string, unknown>, TWorld = unknown> {
   private readonly virtualInput = new VirtualTouchInputSource();
   private readonly primaryHumanSlotId: PlayerSlotId | null;
   private readonly botDriver: BotInputDriver<TWorld>;
-  private readonly canvas: HTMLCanvasElement;
-  private readonly ctx: CanvasRenderingContext2D;
+  private readonly surface: HTMLElement;
+  private readonly canvas: HTMLCanvasElement | null;
+  private readonly ctx: CanvasRenderingContext2D | null;
+  private readonly isThreeJs: boolean;
   private readonly callbacks: SessionHostCallbacks;
 
   private rafId: number | null = null;
+  private cancelScheduledFrame: (() => void) | null = null;
   private resizeObserver: ResizeObserver | null = null;
   private lastTimestampMs: number | null = null;
   private accumulatorSeconds = 0;
@@ -246,15 +249,23 @@ export class SessionHost<TRules = Record<string, unknown>, TWorld = unknown> {
   constructor(
     game: GameDefinition<TRules, TWorld>,
     snapshot: MatchLaunchSnapshot<TRules>,
-    canvas: HTMLCanvasElement,
+    surface: HTMLCanvasElement | HTMLElement,
     callbacks: SessionHostCallbacks
   ) {
-    this.canvas = canvas;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) {
-      throw new Error('无法初始化 2D 渲染上下文');
+    this.surface = surface;
+    this.isThreeJs = game.rendererType === 'threejs';
+    if (this.isThreeJs) {
+      this.canvas = null;
+      this.ctx = null;
+    } else {
+      const canvas = surface as HTMLCanvasElement;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        throw new Error('无法初始化 2D 渲染上下文');
+      }
+      this.canvas = canvas;
+      this.ctx = ctx;
     }
-    this.ctx = ctx;
     this.callbacks = callbacks;
     this.session = game.createSession(snapshot);
     this.renderer = game.createRenderer();
@@ -278,12 +289,17 @@ export class SessionHost<TRules = Record<string, unknown>, TWorld = unknown> {
     this.inputHub.attach();
     document.addEventListener('visibilitychange', this.handleVisibilityChange);
 
+    if (this.isThreeJs) {
+      this.renderer.mount?.(this.surface);
+    }
+
     this.resizeCanvas();
-    if (typeof ResizeObserver !== 'undefined' && this.canvas.parentElement) {
+    const observeTarget = this.isThreeJs ? this.surface : this.canvas?.parentElement ?? this.surface;
+    if (typeof ResizeObserver !== 'undefined' && observeTarget) {
       this.resizeObserver = new ResizeObserver(() => {
         this.resizeCanvas();
       });
-      this.resizeObserver.observe(this.canvas.parentElement);
+      this.resizeObserver.observe(observeTarget);
     }
     window.addEventListener('resize', this.handleWindowResize);
 
@@ -292,16 +308,13 @@ export class SessionHost<TRules = Record<string, unknown>, TWorld = unknown> {
     this.renderer.render(this.ctx, this.session.getWorldState(), 0);
 
     this.lastTimestampMs = null;
-    this.rafId = window.requestAnimationFrame(this.loop);
+    this.scheduleLoop();
   }
 
   destroy(): void {
     if (this.destroyed) return;
     this.destroyed = true;
-    if (this.rafId !== null) {
-      window.cancelAnimationFrame(this.rafId);
-      this.rafId = null;
-    }
+    this.cancelPendingLoop();
     this.inputHub.detach();
     this.virtualInput.clearAll();
     this.botDriver.destroy();
@@ -311,6 +324,7 @@ export class SessionHost<TRules = Record<string, unknown>, TWorld = unknown> {
       this.resizeObserver.disconnect();
       this.resizeObserver = null;
     }
+    this.renderer.dispose?.();
   }
 
   isPaused(): boolean {
@@ -320,10 +334,7 @@ export class SessionHost<TRules = Record<string, unknown>, TWorld = unknown> {
   pause(reason = 'user'): void {
     if (this.destroyed || this.paused || this.matchFinishedEmitted) return;
     this.paused = true;
-    if (this.rafId !== null) {
-      window.cancelAnimationFrame(this.rafId);
-      this.rafId = null;
-    }
+    this.cancelPendingLoop();
     this.inputHub.clearAll();
     this.virtualInput.clearAll();
     this.botDriver.resetEdges();
@@ -342,8 +353,8 @@ export class SessionHost<TRules = Record<string, unknown>, TWorld = unknown> {
     this.accumulatorSeconds = 0;
     this.lastTimestampMs = null;
     this.callbacks.onPausedChange(false);
-    if (this.rafId === null && !this.destroyed) {
-      this.rafId = window.requestAnimationFrame(this.loop);
+    if (!this.destroyed) {
+      this.scheduleLoop();
     }
   }
 
@@ -402,19 +413,21 @@ export class SessionHost<TRules = Record<string, unknown>, TWorld = unknown> {
   };
 
   private resizeCanvas(): void {
-    const parent = this.canvas.parentElement;
-    if (!parent) return;
+    const target = this.isThreeJs ? this.surface : this.canvas?.parentElement;
+    if (!target) return;
     // 优先使用未受 CSS 90° 横屏旋转影响的布局宽高，回退 getBoundingClientRect
-    const rawW = parent.clientWidth || parent.getBoundingClientRect().width;
-    const rawH = parent.clientHeight || parent.getBoundingClientRect().height;
+    const rawW = target.clientWidth || target.getBoundingClientRect().width;
+    const rawH = target.clientHeight || target.getBoundingClientRect().height;
     const cssWidth = Math.max(240, Math.floor(rawW));
     const cssHeight = Math.max(180, Math.floor(rawH));
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const nextW = Math.round(cssWidth * dpr);
-    const nextH = Math.round(cssHeight * dpr);
-    if (this.canvas.width !== nextW || this.canvas.height !== nextH) {
-      this.canvas.width = nextW;
-      this.canvas.height = nextH;
+    if (!this.isThreeJs && this.canvas) {
+      const nextW = Math.round(cssWidth * dpr);
+      const nextH = Math.round(cssHeight * dpr);
+      if (this.canvas.width !== nextW || this.canvas.height !== nextH) {
+        this.canvas.width = nextW;
+        this.canvas.height = nextH;
+      }
     }
     this.renderer.resize(cssWidth, cssHeight, dpr);
     if (this.paused) {
@@ -422,9 +435,33 @@ export class SessionHost<TRules = Record<string, unknown>, TWorld = unknown> {
     }
   }
 
-  private readonly loop = (timestampMs: number): void => {
-    if (this.destroyed || this.paused) {
+  private cancelPendingLoop(): void {
+    if (this.rafId !== null) {
+      window.cancelAnimationFrame(this.rafId);
       this.rafId = null;
+    }
+    if (this.cancelScheduledFrame) {
+      this.cancelScheduledFrame();
+      this.cancelScheduledFrame = null;
+    }
+  }
+
+  private scheduleLoop(): void {
+    if (this.destroyed || this.paused || this.matchFinishedEmitted) return;
+    this.cancelPendingLoop();
+    if (this.renderer.scheduleNextFrame) {
+      this.cancelScheduledFrame = this.renderer.scheduleNextFrame(() => {
+        this.cancelScheduledFrame = null;
+        this.loop(performance.now());
+      });
+    } else {
+      this.rafId = window.requestAnimationFrame(this.loop);
+    }
+  }
+
+  private readonly loop = (timestampMs: number): void => {
+    this.rafId = null;
+    if (this.destroyed || this.paused) {
       return;
     }
 
@@ -467,13 +504,15 @@ export class SessionHost<TRules = Record<string, unknown>, TWorld = unknown> {
       this.publishHudIfChanged(false);
     }
 
-    this.renderer.render(this.ctx, this.session.getWorldState(), frameDt);
+    const interpolationAlpha =
+      this.paused || this.matchFinishedEmitted
+        ? 1
+        : Math.min(1, Math.max(0, this.accumulatorSeconds / FIXED_STEP_SECONDS));
+    this.renderer.render(this.ctx, this.session.getWorldState(), frameDt, interpolationAlpha);
     this.callbacks.onFrame?.(timestampMs, steps, totalAiMs);
 
     if (!this.destroyed && !this.paused && !this.matchFinishedEmitted) {
-      this.rafId = window.requestAnimationFrame(this.loop);
-    } else {
-      this.rafId = null;
+      this.scheduleLoop();
     }
   };
 

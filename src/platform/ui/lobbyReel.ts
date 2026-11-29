@@ -3,6 +3,8 @@ import type { GameDefinition, GameOrientation } from '../games/contracts';
 export type LobbyPreviewKind =
   | 'tank-battle'
   | 'stickman-duel'
+  | 'chroma-runner'
+  | 'arrow-sword'
   | 'sheep-match'
   | 'fruit-sort'
   | 'orbital-pong'
@@ -37,6 +39,8 @@ export const REEL_ITEM_PITCH_PX = REEL_ITEM_HEIGHT_PX + REEL_ITEM_GAP_PX;
 
 const TANK_THUMB = '/src/assets/images/thumb_tank_battle_1795598368966.jpg';
 const STICKMAN_THUMB = '/src/assets/images/thumb_stickman_duel_1795598370156.jpg';
+const CHROMA_RUNNER_THUMB = '/src/assets/images/chroma_runner_cover_1795946578257.jpg';
+const ARROW_SWORD_THUMB = '/src/assets/images/cover_arrow_sword_1795962927134.jpg';
 const SHEEP_THUMB = '/src/assets/images/thumb_sheep_match_1795847466224.jpg';
 const FRUIT_SORT_THUMB = '/src/assets/images/fruit_sort_cover_1795879014381.jpg';
 const PONG_THUMB = '/src/assets/images/thumb_orbital_pong_1795598370581.jpg';
@@ -161,6 +165,54 @@ export function buildLobbyCatalog(
         fallbackGradient: 'linear-gradient(135deg, #0E1F45 0%, #1C1338 55%, #3B2314 100%)',
         accentHex: '#38BDF8',
         previewKind: 'stickman-duel',
+      };
+    }
+
+    if (game.id === 'chroma-runner') {
+      return {
+        id: game.id,
+        title: game.name,
+        englishSubtitle: 'Chroma Energy Parkour 2.5D',
+        statusText: '现已可玩',
+        playable: true,
+        orientation,
+        metaItems: ['横屏 3D 跑酷', '冷青 / 暖金切色', '二段跳＋速降', '闯关 / 无尽'],
+        description:
+          '在向屏幕内侧倾斜 15° 的冷暖光能实验室轨道中高速跃迁。掌握二段跳、空中速降与冷青/暖金双色瞬时切换，仅与同色平台安全接触，收集金币挑战五档关卡或无尽加速赛道。',
+        highlights: [
+          { label: '核心机制', value: '伪 2.5D 纵深轨道、同色通行异色出局、上下双层可选路线' },
+          { label: '操控方式', value: '手机左半屏切色＋右半屏跳跃/速降，桌面 Space/Shift/S 全键支持' },
+          { label: '多元模式', value: '闯关 5 档难度、无尽线性加速与即将开放的双人对战模式' },
+        ],
+        controlsSummary: 'Three.js 伪 2.5D · 左半屏切色 / 右半屏跳跃 · 桌面 Space / Shift / S',
+        thumbnailUrl: CHROMA_RUNNER_THUMB,
+        fallbackGradient: 'linear-gradient(135deg, #071222 0%, #0C2338 52%, #2B1A0D 100%)',
+        accentHex: '#22D3EE',
+        previewKind: 'chroma-runner',
+      };
+    }
+
+    if (game.id === 'arrow-sword') {
+      return {
+        id: game.id,
+        title: game.name,
+        englishSubtitle: 'Arrow & Spirit Sword 3D',
+        statusText: '现已可玩',
+        playable: true,
+        orientation,
+        metaItems: ['竖屏 3D 肉鸽', '左右移格抉择', '随机属性门', '升级三选一'],
+        description:
+          '参考经典《箭箭剑》打造的 3D/2.5D 竖屏打怪肉鸽。自动前冲并连射箭雨与御剑飞刃，左右移动一格抉择属性强化门、迎战怪潮与巨型 Boss，升级触发三选一增益！',
+        highlights: [
+          { label: '核心玩法', value: '自动前进连射箭矢与飞剑，左右移动一格走位抉择' },
+          { label: '属性与成长', value: '路遇随机属性提示门，击杀怪潮吸取经验升级 3 选 1' },
+          { label: 'Boss 决战', value: '守关巨魔与深渊魔将预警砸击，巧用移格闪避反杀' },
+        ],
+        controlsSummary: '自然竖屏 3D · 左/右移一格（A/D、←/→、滑动与触屏大钮）',
+        thumbnailUrl: ARROW_SWORD_THUMB,
+        fallbackGradient: 'linear-gradient(135deg, #1A243B 0%, #2C374F 52%, #472F1B 100%)',
+        accentHex: '#F59E0B',
+        previewKind: 'arrow-sword',
       };
     }
 

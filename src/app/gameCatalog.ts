@@ -1,3 +1,5 @@
+import { arrowSwordGame } from '../games/arrow-sword';
+import { chromaRunnerGame } from '../games/chroma-runner';
 import { fruitSortGame } from '../games/fruit-sort';
 import { sheepMatchGame } from '../games/sheep-match';
 import { stickmanDuelGame } from '../games/stickman-duel';
@@ -15,6 +17,8 @@ export function registerAllGames(): void {
   initialized = true;
   gameRegistry.register(tankBattleGame);
   gameRegistry.register(stickmanDuelGame);
+  gameRegistry.register(chromaRunnerGame);
+  gameRegistry.register(arrowSwordGame);
   gameRegistry.register(sheepMatchGame);
   gameRegistry.register(fruitSortGame);
 }

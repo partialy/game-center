@@ -173,6 +173,91 @@ class ProceduralAudio {
         this.tone(ctx, now + 0.18, 'triangle', 783.99, 783.99, 0.13, 0.13);
         this.tone(ctx, now + 0.28, 'sine', 1046.5, 1046.5, 0.26, 0.14);
         break;
+      case 'runner_jump':
+        this.tone(ctx, now, 'sine', 280 * pitchJitter, 580 * pitchJitter, 0.09, 0.12);
+        break;
+      case 'runner_double_jump':
+        this.tone(ctx, now, 'triangle', 440 * pitchJitter, 860 * pitchJitter, 0.11, 0.13);
+        this.tone(ctx, now + 0.03, 'sine', 660 * pitchJitter, 1040 * pitchJitter, 0.08, 0.08);
+        break;
+      case 'runner_switch':
+        this.tone(ctx, now, 'sine', 520 * pitchJitter, 780 * pitchJitter, 0.055, 0.1);
+        this.tone(ctx, now + 0.02, 'triangle', 920 * pitchJitter, 640 * pitchJitter, 0.055, 0.07);
+        break;
+      case 'runner_fast_fall':
+        this.tone(ctx, now, 'sawtooth', 420 * pitchJitter, 140 * pitchJitter, 0.11, 0.09);
+        break;
+      case 'runner_land':
+        this.tone(ctx, now, 'triangle', 150 * pitchJitter, 75, 0.065, 0.11);
+        break;
+      case 'runner_coin':
+        this.tone(ctx, now, 'sine', 987.77 * pitchJitter, 1318.51 * pitchJitter, 0.09, 0.12);
+        this.tone(ctx, now + 0.045, 'triangle', 1567.98 * pitchJitter, 1975.53 * pitchJitter, 0.1, 0.08);
+        break;
+      case 'runner_boost':
+        this.tone(ctx, now, 'sawtooth', 360 * pitchJitter, 1180 * pitchJitter, 0.22, 0.11);
+        this.tone(ctx, now + 0.05, 'triangle', 680 * pitchJitter, 1520 * pitchJitter, 0.24, 0.11);
+        this.noiseBurst(ctx, now, 0.16, 0.08);
+        break;
+      case 'runner_death':
+        this.tone(ctx, now, 'sawtooth', 260, 62, 0.26, 0.2);
+        this.noiseBurst(ctx, now, 0.22, 0.18);
+        break;
+      case 'runner_clear':
+        this.tone(ctx, now, 'triangle', 523.25, 523.25, 0.11, 0.13);
+        this.tone(ctx, now + 0.09, 'triangle', 659.25, 659.25, 0.11, 0.13);
+        this.tone(ctx, now + 0.18, 'triangle', 783.99, 783.99, 0.12, 0.13);
+        this.tone(ctx, now + 0.28, 'sine', 1046.5, 1318.51, 0.3, 0.15);
+        break;
+      case 'arrow_shoot':
+        this.tone(ctx, now, 'triangle', 640 * pitchJitter, 240 * pitchJitter, 0.05, 0.065);
+        break;
+      case 'arrow_sword_cast':
+        this.tone(ctx, now, 'sine', 1120 * pitchJitter, 1680 * pitchJitter, 0.08, 0.07);
+        this.tone(ctx, now + 0.02, 'triangle', 840 * pitchJitter, 520 * pitchJitter, 0.09, 0.055);
+        break;
+      case 'arrow_step':
+        this.tone(ctx, now, 'sine', 340 * pitchJitter, 490 * pitchJitter, 0.05, 0.08);
+        break;
+      case 'arrow_hit':
+        this.tone(ctx, now, 'triangle', 280 * pitchJitter, 110 * pitchJitter, 0.05, 0.08);
+        break;
+      case 'arrow_gate_good':
+        this.tone(ctx, now, 'sine', 587.33, 880, 0.09, 0.12);
+        this.tone(ctx, now + 0.06, 'triangle', 880, 1174.66, 0.12, 0.11);
+        break;
+      case 'arrow_gate_risk':
+        this.tone(ctx, now, 'sawtooth', 420, 620, 0.1, 0.11);
+        this.tone(ctx, now + 0.07, 'triangle', 310, 190, 0.12, 0.1);
+        break;
+      case 'arrow_levelup':
+        this.tone(ctx, now, 'triangle', 523.25, 659.25, 0.09, 0.13);
+        this.tone(ctx, now + 0.08, 'triangle', 659.25, 783.99, 0.1, 0.13);
+        this.tone(ctx, now + 0.16, 'sine', 1046.5, 1318.51, 0.22, 0.14);
+        break;
+      case 'arrow_boss_warn':
+        this.tone(ctx, now, 'sawtooth', 165, 92, 0.28, 0.16);
+        this.tone(ctx, now + 0.14, 'sawtooth', 145, 74, 0.3, 0.16);
+        break;
+      case 'arrow_boss_down':
+        this.tone(ctx, now, 'sawtooth', 240, 65, 0.28, 0.18);
+        this.noiseBurst(ctx, now, 0.24, 0.16);
+        this.tone(ctx, now + 0.16, 'triangle', 659.25, 1046.5, 0.28, 0.15);
+        break;
+      case 'arrow_hurt':
+        this.tone(ctx, now, 'sawtooth', 210, 75, 0.16, 0.18);
+        this.noiseBurst(ctx, now, 0.11, 0.14);
+        break;
+      case 'arrow_victory':
+        this.tone(ctx, now, 'triangle', 523.25, 523.25, 0.11, 0.14);
+        this.tone(ctx, now + 0.1, 'triangle', 659.25, 659.25, 0.11, 0.14);
+        this.tone(ctx, now + 0.2, 'triangle', 783.99, 783.99, 0.13, 0.14);
+        this.tone(ctx, now + 0.32, 'sine', 1046.5, 1318.51, 0.34, 0.16);
+        break;
+      case 'arrow_defeat':
+        this.tone(ctx, now, 'sawtooth', 260, 120, 0.24, 0.15);
+        this.tone(ctx, now + 0.18, 'sawtooth', 180, 68, 0.32, 0.15);
+        break;
     }
   }
 

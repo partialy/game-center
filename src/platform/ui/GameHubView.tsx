@@ -37,6 +37,13 @@ import { LobbyShowcaseCanvas } from './LobbyShowcaseCanvas';
 import { PlayerSetupPanel, resolveSlotAiSelection, resolveSlotController } from './PlayerSetupPanel';
 import { PillSegmentedControl } from './heroUiHelpers';
 import { buildLobbyCatalog } from './lobbyReel';
+import { loadChromaRecords, STAGE_DIFFICULTY_LIST } from '../../games/chroma-runner/rules';
+import type { ChromaDifficultyLevel, ChromaPlayMode } from '../../games/chroma-runner/types';
+import {
+  ARROW_SWORD_MODE_PROFILES,
+  loadArrowSwordRecords,
+} from '../../games/arrow-sword/rules';
+import type { ArrowSwordMode } from '../../games/arrow-sword/types';
 
 interface GameHubViewProps<TRules extends Record<string, unknown>> {
   game: GameDefinition<TRules, unknown>;
@@ -175,7 +182,37 @@ export function GameHubView<TRules extends Record<string, unknown>>({
     customBotScripts
   );
 
-  const startButtonLabel = isSinglePlayerOnly
+  const isChromaRunner = game.id === 'chroma-runner';
+  const chromaPlayMode: ChromaPlayMode =
+    rules.playMode === 'endless' || rules.playMode === 'versus' ? rules.playMode : 'stage';
+  const chromaDifficultyLevel: ChromaDifficultyLevel = ([1, 2, 3, 4, 5].includes(
+    Number(rules.difficultyLevel)
+  )
+    ? Number(rules.difficultyLevel)
+    : 2) as ChromaDifficultyLevel;
+  const isChromaVersus = isChromaRunner && chromaPlayMode === 'versus';
+  const chromaRecords = useMemo(
+    () => (isChromaRunner ? loadChromaRecords() : null),
+    [isChromaRunner, game.id]
+  );
+
+  const isArrowSword = game.id === 'arrow-sword';
+  const arrowSwordMode: ArrowSwordMode =
+    rules.mode === 'hard' || rules.mode === 'endless' ? rules.mode : 'normal';
+  const arrowSwordRecords = useMemo(
+    () => (isArrowSword ? loadArrowSwordRecords() : null),
+    [isArrowSword, game.id]
+  );
+
+  const startButtonLabel = isChromaVersus
+    ? '对战模式开发中'
+    : isChromaRunner
+    ? chromaPlayMode === 'endless'
+      ? '开始无尽跑酷'
+      : `开始 Lv.${chromaDifficultyLevel} 闯关`
+    : isArrowSword
+    ? `开始${ARROW_SWORD_MODE_PROFILES[arrowSwordMode].name}`
+    : isSinglePlayerOnly
     ? '开始挑战'
     : isBrawl
     ? `开始 ${arenaSeats.length} 席乱斗`
@@ -186,6 +223,7 @@ export function GameHubView<TRules extends Record<string, unknown>>({
   const hasControlMode = typeof rules.controlMode === 'string';
 
   const handlePrimaryStart = () => {
+    if (isChromaVersus) return;
     if (!canStart) {
       setDrawerTab(ruleHasError ? 'rules' : 'roster');
       setDrawerOpen(true);
@@ -368,12 +406,13 @@ export function GameHubView<TRules extends Record<string, unknown>>({
           </button>
           <button
             type="button"
-            disabled={!canStart}
+            disabled={!canStart || isChromaVersus}
             onClick={() => {
+              if (isChromaVersus) return;
               setDrawerOpen(false);
               onStartMatch();
             }}
-            className="min-h-[44px] px-6 rounded-xl bg-[#F5A524] hover:bg-[#FFB63D] disabled:opacity-45 text-[#0B0D12] font-display text-sm font-extrabold inline-flex items-center gap-2 cursor-pointer"
+            className="min-h-[44px] px-6 rounded-xl bg-[#F5A524] hover:bg-[#FFB63D] disabled:opacity-45 disabled:cursor-not-allowed text-[#0B0D12] font-display text-sm font-extrabold inline-flex items-center gap-2 cursor-pointer"
           >
             <Play className="w-4 h-4 fill-current" aria-hidden="true" />
             {startButtonLabel}
@@ -442,7 +481,9 @@ export function GameHubView<TRules extends Record<string, unknown>>({
               />
               <div className="absolute inset-x-0 bottom-0 p-4">
                 <div className="text-[11px] font-semibold text-[#CBD5E1]">
-                  竖屏益智 · 单人挑战 · 自然竖屏适配
+                  {isArrowSword
+                    ? '竖屏 3D 肉鸽 · 自动连射与飞剑 · 自然竖屏适配'
+                    : '竖屏益智 · 单人挑战 · 自然竖屏适配'}
                 </div>
                 <h1 className="font-display text-2xl font-extrabold text-white mt-0.5">
                   {game.name}
@@ -480,6 +521,74 @@ export function GameHubView<TRules extends Record<string, unknown>>({
             </section>
 
             {/* 竖屏游戏直达模式/参数快选 */}
+            {isArrowSword && (
+              <section
+                data-testid="arrow-hub-mode-panel"
+                className="rounded-2xl bg-[#161B26] border border-white/8 p-4 space-y-3"
+              >
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-[#94A3B8]">征途模式选择</span>
+                  {arrowSwordRecords && arrowSwordRecords.bestScore > 0 && (
+                    <span className="font-mono-num text-[11px] font-bold text-[#FDE68A]">
+                      最高分 {arrowSwordRecords.bestScore} · 击败 Boss {arrowSwordRecords.totalBossesDefeated}
+                    </span>
+                  )}
+                </div>
+                <div className="grid grid-cols-3 gap-2">
+                  {(['normal', 'hard', 'endless'] as ArrowSwordMode[]).map((modeKey) => {
+                    const profile = ARROW_SWORD_MODE_PROFILES[modeKey];
+                    const active = arrowSwordMode === modeKey;
+                    const cleared =
+                      (modeKey === 'normal' && arrowSwordRecords?.clearedNormal) ||
+                      (modeKey === 'hard' && arrowSwordRecords?.clearedHard);
+                    return (
+                      <button
+                        key={modeKey}
+                        type="button"
+                        data-testid={`arrow-mode-${modeKey}`}
+                        onClick={() =>
+                          onChangeRules({
+                            ...rules,
+                            mode: modeKey,
+                            startingHp: profile.startingHp,
+                            baseForwardSpeed: profile.baseForwardSpeed,
+                            stageLengthMeters: profile.targetMeters ?? 300,
+                          } as TRules)
+                        }
+                        className={`min-h-[62px] px-2.5 py-2 rounded-xl border text-left transition-colors cursor-pointer ${
+                          active
+                            ? 'bg-[#F5A524]/16 border-[#F5A524] text-white'
+                            : 'bg-white/4 border-white/10 text-[#CBD5E1] hover:bg-white/8'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="text-xs sm:text-sm font-extrabold truncate">
+                            {profile.name}
+                          </span>
+                          {cleared && (
+                            <span className="text-[10px] font-bold text-[#6EE7B7] shrink-0">
+                              已通
+                            </span>
+                          )}
+                        </div>
+                        <div className="font-mono-num text-[10px] text-[#94A3B8] mt-1">
+                          {profile.targetMeters ? `${profile.targetMeters}m` : '无限波次'}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="text-xs text-[#CBD5E1] leading-relaxed">
+                  {ARROW_SWORD_MODE_PROFILES[arrowSwordMode].tagline}
+                  {arrowSwordMode === 'endless' && arrowSwordRecords && arrowSwordRecords.bestEndlessDistance > 0 && (
+                    <span className="ml-2 font-mono-num text-[#FDE68A]">
+                      （无尽最远 {arrowSwordRecords.bestEndlessDistance}m）
+                    </span>
+                  )}
+                </div>
+              </section>
+            )}
+
             {isSheepMatch && (
               <section className="rounded-2xl bg-[#161B26] border border-white/8 p-4 space-y-2.5">
                 <div className="text-xs font-bold text-[#94A0B8]">开局关卡选择</div>
@@ -699,7 +808,9 @@ export function GameHubView<TRules extends Record<string, unknown>>({
         <div className={`max-w-[540px] ${isCompactLandscape ? 'space-y-2.5' : 'space-y-4 sm:space-y-5'}`}>
           <div>
             <div className="text-[11px] sm:text-xs font-semibold tracking-wide text-[#94A0B8]">
-              横屏对战 · {game.minPlayers}–{game.maxPlayers} 席 · 触屏与键盘双适配
+              {isChromaRunner
+                ? '横屏 3D 跑酷 · 冷青 / 暖金双色切换 · 触屏与键盘双适配'
+                : `横屏对战 · ${game.minPlayers}–${game.maxPlayers} 席 · 触屏与键盘双适配`}
             </div>
             <h1
               className={`font-display font-extrabold tracking-tight text-white leading-tight mt-0.5 ${
@@ -717,7 +828,156 @@ export function GameHubView<TRules extends Record<string, unknown>>({
             </p>
           </div>
 
-          {/* 玩法模式直选（单人 / 双人 / 多席乱斗） */}
+          {/* 玩法模式直选 */}
+          {isChromaRunner ? (
+            <div className="space-y-3" data-testid="chroma-hub-mode-panel">
+              <div
+                role="tablist"
+                aria-label="光能跃迁模式选择"
+                className="inline-flex rounded-xl bg-[#141822]/90 border border-white/12 p-1 gap-1"
+              >
+                {[
+                  { id: 'stage' as ChromaPlayMode, label: '闯关模式', testId: 'chroma-mode-stage' },
+                  { id: 'endless' as ChromaPlayMode, label: '无尽模式', testId: 'chroma-mode-endless' },
+                  { id: 'versus' as ChromaPlayMode, label: '双人对战', testId: 'chroma-mode-versus' },
+                ].map((m) => {
+                  const active = chromaPlayMode === m.id;
+                  return (
+                    <button
+                      key={m.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      data-testid={m.testId}
+                      onClick={() =>
+                        onChangeRules({
+                          ...rules,
+                          playMode: m.id,
+                        } as TRules)
+                      }
+                      className={`min-h-[38px] px-3.5 sm:px-4 rounded-lg text-xs sm:text-sm font-bold transition-all cursor-pointer ${
+                        active
+                          ? m.id === 'versus'
+                            ? 'bg-white/16 text-white'
+                            : 'bg-[#22D3EE] text-[#08101C] shadow-sm'
+                          : 'text-[#CBD5E1] hover:text-white hover:bg-white/6'
+                      }`}
+                    >
+                      {m.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {chromaPlayMode === 'stage' && (
+                <div className="space-y-2">
+                  <div className="grid grid-cols-5 gap-1.5 sm:gap-2">
+                    {STAGE_DIFFICULTY_LIST.map((profile) => {
+                      const active = chromaDifficultyLevel === profile.level;
+                      const cleared = Boolean(chromaRecords?.clearedStages[profile.level]);
+                      return (
+                        <button
+                          key={profile.level}
+                          type="button"
+                          data-testid={`chroma-diff-${profile.level}`}
+                          onClick={() =>
+                            onChangeRules({
+                              ...rules,
+                              playMode: 'stage',
+                              difficultyLevel: profile.level,
+                            } as TRules)
+                          }
+                          className={`min-h-[54px] px-2 py-1.5 rounded-xl border text-left transition-colors cursor-pointer ${
+                            active
+                              ? 'bg-[#22D3EE]/18 border-[#22D3EE] text-white'
+                              : 'bg-[#141822]/88 border-white/10 text-[#CBD5E1] hover:border-white/25'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-1">
+                            <span className="font-mono-num text-xs font-extrabold">
+                              Lv.{profile.level}
+                            </span>
+                            {cleared && (
+                              <span className="text-[10px] font-bold text-[#FDE68A]">已通</span>
+                            )}
+                          </div>
+                          <div className="font-mono-num text-[10px] text-[#94A3B8] mt-0.5">
+                            {profile.targetMeters}m
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <div className="text-xs text-[#A5F3FC] font-medium">
+                    {STAGE_DIFFICULTY_LIST[chromaDifficultyLevel - 1].name} ·{' '}
+                    <span className="text-[#CBD5E1]">
+                      {STAGE_DIFFICULTY_LIST[chromaDifficultyLevel - 1].tagline}（初速{' '}
+                      <span className="font-mono-num">
+                        {STAGE_DIFFICULTY_LIST[chromaDifficultyLevel - 1].baseSpeed.toFixed(1)}
+                      </span>{' '}
+                      m/s）
+                    </span>
+                  </div>
+                </div>
+              )}
+
+              {chromaPlayMode === 'endless' && (
+                <div className="rounded-xl bg-[#141822]/90 border border-white/12 p-3.5 space-y-2">
+                  <div className="text-xs text-[#CBD5E1] leading-relaxed">
+                    无尽赛道从 <strong className="text-[#22D3EE]">Lv.1</strong> 平稳起步，速度、平台间距、落差幅度与双色切换频率随奔跑里程线性递增。
+                  </div>
+                  <div className="flex items-center gap-5 pt-1 text-xs text-[#94A3B8]">
+                    <span>
+                      历史最远：
+                      <strong className="font-mono-num text-white ml-1">
+                        {chromaRecords?.bestEndlessDistance ?? 0}m
+                      </strong>
+                    </span>
+                    <span>
+                      历史最高分：
+                      <strong className="font-mono-num text-[#FDE68A] ml-1">
+                        {chromaRecords?.bestEndlessScore ?? 0}
+                      </strong>
+                    </span>
+                  </div>
+                </div>
+              )}
+
+              {chromaPlayMode === 'versus' && (
+                <div
+                  data-testid="chroma-versus-placeholder"
+                  className="rounded-xl bg-[#141822]/92 border border-[#F59E0B]/35 p-3.5 space-y-2.5"
+                >
+                  <div className="text-xs sm:text-sm font-extrabold text-[#FDE68A]">
+                    双人同屏光能竞速 · 敬请期待
+                  </div>
+                  <p className="text-xs text-[#CBD5E1] leading-relaxed">
+                    双人对战模式正在规划中，暂未开放实战逻辑。当前可先体验 5 档难度闯关或无尽线性递增挑战。
+                  </p>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onChangeRules({ ...rules, playMode: 'stage' } as TRules)
+                      }
+                      className="min-h-[34px] px-3 rounded-lg bg-[#22D3EE]/18 border border-[#22D3EE]/60 text-xs font-bold text-[#A5F3FC] hover:bg-[#22D3EE]/28 cursor-pointer"
+                    >
+                      切回闯关模式
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onChangeRules({ ...rules, playMode: 'endless' } as TRules)
+                      }
+                      className="min-h-[34px] px-3 rounded-lg bg-white/8 border border-white/14 text-xs font-bold text-white hover:bg-white/14 cursor-pointer"
+                    >
+                      切回无尽模式
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          ) : (
           <div className="space-y-2.5">
             <div
               role="tablist"
@@ -856,6 +1116,7 @@ export function GameHubView<TRules extends Record<string, unknown>>({
               </div>
             )}
           </div>
+          )}
 
           {/* 非紧凑屏下展示精炼特性要点 */}
           {!isCompactLandscape && catalogEntry && (
@@ -898,7 +1159,7 @@ export function GameHubView<TRules extends Record<string, unknown>>({
             className="min-h-[44px] px-3.5 sm:px-4 rounded-xl bg-[#141822]/90 hover:bg-[#1E2433] border border-white/12 text-xs sm:text-sm font-bold text-[#F3F5F8] inline-flex items-center gap-2 cursor-pointer"
           >
             <SlidersHorizontal className="w-4 h-4 text-[#F5A524]" aria-hidden="true" />
-            规则与阵容
+            {isChromaRunner ? '规则配置' : '规则与阵容'}
           </button>
 
           {game.aiSdk && (
@@ -933,8 +1194,9 @@ export function GameHubView<TRules extends Record<string, unknown>>({
           type="button"
           data-start="true"
           data-testid="hub-start-game-btn"
+          disabled={isChromaVersus}
           onClick={handlePrimaryStart}
-          className="min-h-[48px] px-7 sm:px-9 rounded-xl bg-[#F5A524] hover:bg-[#FFB63D] active:scale-[0.98] text-[#0B0D12] font-display text-sm sm:text-base font-extrabold inline-flex items-center gap-2 shadow-[0_10px_28px_rgba(245,165,36,0.3)] cursor-pointer"
+          className="min-h-[48px] px-7 sm:px-9 rounded-xl bg-[#F5A524] hover:bg-[#FFB63D] disabled:opacity-45 disabled:cursor-not-allowed active:scale-[0.98] text-[#0B0D12] font-display text-sm sm:text-base font-extrabold inline-flex items-center gap-2 shadow-[0_10px_28px_rgba(245,165,36,0.3)] cursor-pointer"
         >
           <Play className="w-4 h-4 fill-current" aria-hidden="true" />
           {startButtonLabel}
