@@ -4,9 +4,43 @@ import type { SoundEventKind } from '../games/contracts';
  * 轻量级程序化 Web Audio 音效合成器：无需外部音频文件，
  * 支持静音开关及 ±8% 音高微调，在无音频设备或无头环境中安全降级。
  */
+const AUDIO_STORAGE_KEY = 'local_arena_audio_v1';
+
 class ProceduralAudio {
   private ctx: AudioContext | null = null;
   private muted = false;
+  private volume = 100;
+
+  constructor() {
+    this.loadPreferences();
+  }
+
+  private loadPreferences(): void {
+    if (typeof window === 'undefined') return;
+    try {
+      const raw = window.localStorage?.getItem(AUDIO_STORAGE_KEY);
+      if (!raw) return;
+      const parsed = JSON.parse(raw) as { muted?: unknown; volume?: unknown };
+      if (typeof parsed.muted === 'boolean') this.muted = parsed.muted;
+      if (typeof parsed.volume === 'number' && Number.isFinite(parsed.volume)) {
+        this.volume = Math.max(0, Math.min(100, Math.round(parsed.volume)));
+      }
+    } catch {
+      // 忽略无存储权限环境
+    }
+  }
+
+  private savePreferences(): void {
+    if (typeof window === 'undefined') return;
+    try {
+      window.localStorage?.setItem(
+        AUDIO_STORAGE_KEY,
+        JSON.stringify({ muted: this.muted, volume: this.volume })
+      );
+    } catch {
+      // 忽略配额或隐私限制
+    }
+  }
 
   isMuted(): boolean {
     return this.muted;
@@ -14,15 +48,34 @@ class ProceduralAudio {
 
   setMuted(muted: boolean): void {
     this.muted = muted;
+    this.savePreferences();
   }
 
   toggleMute(): boolean {
     this.muted = !this.muted;
+    this.savePreferences();
     return this.muted;
   }
 
+  getVolume(): number {
+    return this.volume;
+  }
+
+  setVolume(next: number): number {
+    const clamped = Number.isFinite(next) ? Math.max(0, Math.min(100, Math.round(next))) : 100;
+    this.volume = clamped;
+    this.savePreferences();
+    return this.volume;
+  }
+
+  resetDefaults(): void {
+    this.muted = false;
+    this.volume = 100;
+    this.savePreferences();
+  }
+
   private ensureContext(): AudioContext | null {
-    if (this.muted || typeof window === 'undefined') return null;
+    if (this.muted || this.volume <= 0 || typeof window === 'undefined') return null;
     try {
       if (!this.ctx) {
         const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
@@ -270,13 +323,14 @@ class ProceduralAudio {
     duration: number,
     gainPeak: number
   ): void {
+    const scaledGain = Math.max(0.0002, gainPeak * (this.volume / 100));
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     osc.type = type;
     osc.frequency.setValueAtTime(Math.max(30, freqStart), startTime);
     osc.frequency.exponentialRampToValueAtTime(Math.max(30, freqEnd), startTime + duration);
     gain.gain.setValueAtTime(0.0001, startTime);
-    gain.gain.linearRampToValueAtTime(gainPeak, startTime + 0.008);
+    gain.gain.linearRampToValueAtTime(scaledGain, startTime + 0.008);
     gain.gain.exponentialRampToValueAtTime(0.0001, startTime + duration);
     osc.connect(gain);
     gain.connect(ctx.destination);
@@ -285,6 +339,7 @@ class ProceduralAudio {
   }
 
   private noiseBurst(ctx: AudioContext, startTime: number, duration: number, gainPeak: number): void {
+    const scaledGain = Math.max(0.0002, gainPeak * (this.volume / 100));
     const sampleCount = Math.max(1, Math.floor(ctx.sampleRate * duration));
     const buffer = ctx.createBuffer(1, sampleCount, ctx.sampleRate);
     const data = buffer.getChannelData(0);
@@ -297,7 +352,7 @@ class ProceduralAudio {
     filter.type = 'lowpass';
     filter.frequency.setValueAtTime(900, startTime);
     const gain = ctx.createGain();
-    gain.gain.setValueAtTime(gainPeak, startTime);
+    gain.gain.setValueAtTime(scaledGain, startTime);
     gain.gain.exponentialRampToValueAtTime(0.0001, startTime + duration);
     source.connect(filter);
     filter.connect(gain);

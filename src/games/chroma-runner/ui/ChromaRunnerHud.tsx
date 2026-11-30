@@ -626,87 +626,93 @@ export function ChromaRunnerOutcomeOverlay({
       data-testid="chroma-outcome-overlay"
       data-outcome={world.outcome}
       data-death-reason={world.runner.deathReason}
-      className="absolute inset-0 z-30 bg-black/68 flex items-center justify-center p-4"
+      className="game-settings-shell absolute inset-0 z-30 flex items-center justify-center p-4 select-none"
+      style={{
+        backgroundColor: 'rgba(8, 12, 22, 0.88)',
+        backgroundImage: `radial-gradient(ellipse 62% 48% at 50% 22%, color-mix(in srgb, ${accentColor} 20%, transparent), transparent 68%)`,
+      }}
     >
-      <div
-        className="w-full max-w-md rounded-2xl bg-[#101726] border border-white/14 shadow-2xl overflow-hidden text-[#F3F5F8]"
-        style={{ borderTopWidth: '3px', borderTopColor: accentColor }}
-      >
-        <div className="p-5 sm:p-6 space-y-5">
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-bold tracking-wide" style={{ color: accentColor }}>
-                {world.playMode === 'endless' ? '无尽线性挑战' : profile.name}
+      <div className="w-full max-w-[560px] space-y-6">
+        <div
+          className="py-4 px-4 sm:px-6 rounded-[4px] border-y border-white/14 space-y-1.5"
+          style={{
+            backgroundImage: `linear-gradient(90deg, color-mix(in srgb, ${accentColor} 20%, transparent) 0%, rgba(16, 24, 40, 0.5) 60%, transparent 100%)`,
+          }}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold tracking-wider" style={{ color: accentColor }}>
+              {world.playMode === 'endless' ? '无尽线性挑战 · 结算' : `${profile.name} · 结算`}
+            </span>
+            {(world.isNewBestDistance || world.isNewBestScore) && (
+              <span className="inline-flex items-center gap-1 text-xs font-bold text-[#FDE68A]">
+                <Trophy className="w-3.5 h-3.5 text-[#F59E0B]" aria-hidden="true" />
+                刷新最佳纪录
               </span>
-              {(world.isNewBestDistance || world.isNewBestScore) && (
-                <span className="inline-flex items-center gap-1 text-xs font-extrabold text-[#FDE68A]">
-                  <Trophy className="w-3.5 h-3.5 text-[#F59E0B]" aria-hidden="true" />
-                  刷新最佳纪录
-                </span>
-              )}
-            </div>
-            <h2 className="font-display text-2xl sm:text-3xl font-extrabold text-white">
-              {title}
-            </h2>
-            <p className="text-xs sm:text-sm text-[#94A3B8] leading-relaxed">{subtitle}</p>
+            )}
           </div>
+          <h2 className="font-display text-2xl sm:text-3xl font-extrabold text-white">
+            {title}
+          </h2>
+          <p className="text-xs sm:text-sm text-[#95A7C4] leading-relaxed">{subtitle}</p>
+        </div>
 
-          <div className="grid grid-cols-3 gap-2.5">
-            <div className="rounded-xl bg-[#0A0F1A] border border-white/10 p-3 text-center">
-              <div className="text-[11px] font-semibold text-[#94A3B8]">奔跑里程</div>
-              <div className="font-mono-num text-xl font-extrabold text-white mt-0.5">
-                {world.distanceMeters}m
-              </div>
-            </div>
-            <div className="rounded-xl bg-[#0A0F1A] border border-white/10 p-3 text-center">
-              <div className="text-[11px] font-semibold text-[#94A3B8]">收集金币</div>
-              <div className="font-mono-num text-xl font-extrabold text-[#FDE68A] mt-0.5">
-                {world.coinsCollected}
-              </div>
-            </div>
-            <div className="rounded-xl bg-[#0A0F1A] border border-white/10 p-3 text-center">
-              <div className="text-[11px] font-semibold text-[#94A3B8]">最终得分</div>
-              <div className="font-mono-num text-xl font-extrabold text-[#22D3EE] mt-0.5">
-                {world.score}
-              </div>
+        <div className="grid grid-cols-3 gap-5 px-2">
+          <div className="pb-2.5 border-b border-white/[0.1]">
+            <div className="text-xs text-[#8396B5]">奔跑里程</div>
+            <div className="font-mono-num text-2xl font-extrabold text-white mt-1">
+              {world.distanceMeters}m
             </div>
           </div>
-
-          {world.playMode === 'endless' && (
-            <div className="flex items-center justify-between text-xs text-[#94A3B8] px-1">
-              <span>
-                历史最远：<strong className="font-mono-num text-white">{world.bestEndlessDistance}m</strong>
-              </span>
-              <span>
-                历史最高分：<strong className="font-mono-num text-white">{world.bestEndlessScore}</strong>
-              </span>
+          <div className="pb-2.5 border-b border-white/[0.1]">
+            <div className="text-xs text-[#8396B5]">收集金币</div>
+            <div className="font-mono-num text-2xl font-extrabold text-[#FDE68A] mt-1">
+              {world.coinsCollected}
             </div>
-          )}
-
-          <div className="grid grid-cols-2 gap-2.5 pt-1">
-            <button
-              type="button"
-              data-testid="chroma-exit-hub-btn"
-              onClick={onExitToHub}
-              className="min-h-[46px] px-4 rounded-xl bg-white/8 hover:bg-white/14 border border-white/12 text-sm font-bold text-[#F3F5F8] inline-flex items-center justify-center gap-2 cursor-pointer"
-            >
-              <ArrowLeft className="w-4 h-4" aria-hidden="true" />
-              返回游戏大厅
-            </button>
-
-            <button
-              type="button"
-              data-testid="chroma-retry-btn"
-              onClick={onRetry}
-              className="min-h-[46px] px-4 rounded-xl font-display text-sm font-extrabold text-[#08101C] inline-flex items-center justify-center gap-2 cursor-pointer shadow-lg"
-              style={{
-                backgroundColor: isVictory ? '#22D3EE' : '#F59E0B',
-              }}
-            >
-              <RotateCcw className="w-4 h-4" aria-hidden="true" />
-              再来一局
-            </button>
           </div>
+          <div className="pb-2.5 border-b border-white/[0.1]">
+            <div className="text-xs text-[#8396B5]">最终得分</div>
+            <div className="font-mono-num text-2xl font-extrabold text-[#22D3EE] mt-1">
+              {world.score}
+            </div>
+          </div>
+        </div>
+
+        {world.playMode === 'endless' && (
+          <div className="flex items-center justify-between text-xs text-[#8D9FB9] px-2">
+            <span>
+              历史最远 · <strong className="font-mono-num text-white">{world.bestEndlessDistance}m</strong>
+            </span>
+            <span>
+              历史最高分 · <strong className="font-mono-num text-white">{world.bestEndlessScore}</strong>
+            </span>
+          </div>
+        )}
+
+        <div className="grid grid-cols-2 gap-3 pt-1">
+          <button
+            type="button"
+            data-testid="chroma-exit-hub-btn"
+            onClick={onExitToHub}
+            className="min-h-[44px] px-4 rounded-[4px] bg-white/[0.06] hover:bg-white/[0.12] border border-white/16 text-sm font-semibold text-[#EAF1FC] inline-flex items-center justify-center gap-2 cursor-pointer transition-colors"
+          >
+            <ArrowLeft className="w-4 h-4 text-[#9BB0CE]" aria-hidden="true" />
+            返回游戏大厅
+          </button>
+
+          <button
+            type="button"
+            data-testid="chroma-retry-btn"
+            data-start="true"
+            onClick={onRetry}
+            className="min-h-[44px] px-4 rounded-[4px] font-display text-sm font-bold text-[#08101C] inline-flex items-center justify-center gap-2 cursor-pointer transition-opacity hover:opacity-95"
+            style={{
+              backgroundColor: isVictory ? '#22D3EE' : '#F59E0B',
+              boxShadow: `0 0 20px color-mix(in srgb, ${accentColor} 35%, transparent)`,
+            }}
+          >
+            <RotateCcw className="w-4 h-4" aria-hidden="true" />
+            再来一局
+          </button>
         </div>
       </div>
     </div>

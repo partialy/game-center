@@ -34,6 +34,12 @@ import {
   PillSegmentedControl,
   type SelectOptionItem,
 } from '../ui/heroUiHelpers';
+import {
+  GameCheckboxRow,
+  GameSectionHeader,
+  GameSegmentedRow,
+  GameStepperRow,
+} from '../ui/gameSettingsPrimitives';
 import { RuleFieldBadgeIcon } from './ruleFieldIcons';
 
 export interface RulePresetsPanelProps<TRules extends Record<string, unknown>> {
@@ -187,6 +193,8 @@ interface RulesFormProps<TRules extends Record<string, unknown>> {
   hidePresetBar?: boolean;
   /** 宽屏每行列数（设置中心常用 3 列，赛前右侧窄栏用 2 列） */
   columns?: 2 | 3;
+  /** 'card' 为常规卡片模式（抽屉/赛前），'game' 为全屏游戏设置开放式布局 */
+  layout?: 'card' | 'game';
 }
 
 function getGroupIcon(groupId: string) {
@@ -232,6 +240,7 @@ export function RulesForm<TRules extends Record<string, unknown>>({
   hideHeader = false,
   hidePresetBar = false,
   columns = 2,
+  layout = 'card',
 }: RulesFormProps<TRules>) {
   const excludedSet = useMemo(() => new Set(excludeFieldKeys ?? []), [excludeFieldKeys]);
 
@@ -353,6 +362,261 @@ export function RulesForm<TRules extends Record<string, unknown>>({
       ? 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3'
       : 'grid-cols-1 sm:grid-cols-2';
   const fullWidthSpanClass = columns === 3 ? 'sm:col-span-2 lg:col-span-3' : 'sm:col-span-2';
+
+  if (layout === 'game') {
+    return (
+      <section aria-label="对局规则设置" className="space-y-7">
+        {(errorCount > 0 || warningCount > 0) && (
+          <div
+            role={errorCount > 0 ? 'alert' : 'status'}
+            className={`flex items-center gap-2 px-3.5 py-2 text-xs font-medium rounded-[4px] border ${
+              errorCount > 0
+                ? 'bg-red-500/12 border-red-500/40 text-red-200'
+                : 'bg-amber-500/12 border-amber-500/40 text-amber-200'
+            }`}
+          >
+            {errorCount > 0 ? (
+              <AlertCircle className="w-4 h-4 shrink-0" aria-hidden="true" />
+            ) : (
+              <AlertTriangle className="w-4 h-4 shrink-0" aria-hidden="true" />
+            )}
+            <span>
+              {errorCount > 0
+                ? `存在 ${errorCount} 项参数错误，修正后方可开战`
+                : `存在 ${warningCount} 项参数提醒`}
+            </span>
+          </div>
+        )}
+
+        {availableGroups.map((group) => {
+          const groupFields = game.ruleFields.filter(
+            (f) =>
+              f.group === group.id &&
+              !excludedSet.has(f.key) &&
+              !f.isHidden?.(rules)
+          );
+          if (groupFields.length === 0) return null;
+
+          const selectFields = groupFields.filter((f) => f.type === 'select');
+          const booleanFields = groupFields.filter((f) => f.type === 'boolean');
+          const numberFields = groupFields.filter(
+            (f) => f.type === 'number' || f.type === 'integer'
+          );
+          const stringFields = groupFields.filter((f) => f.type === 'string');
+
+          return (
+            <div key={group.id} className="space-y-5">
+              <GameSectionHeader
+                title={group.title}
+                action={
+                  <button
+                    type="button"
+                    onClick={() => onResetGroupRules(group.id)}
+                    className="inline-flex items-center gap-1.5 text-xs text-[#90A2BE] hover:text-white transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    <RotateCcw className="w-3 h-3" aria-hidden="true" />
+                    恢复本组默认
+                  </button>
+                }
+              />
+
+              {/* 选单类：优先采用连体分段挡位条，选项 > 4 时回退精简下拉 */}
+              {selectFields.length > 0 && (
+                <div className="space-y-4">
+                  {selectFields.map((field) => {
+                    const fieldIssues = issuesByField.get(field.key) ?? [];
+                    const disabled = Boolean(field.isDisabled?.(rules));
+                    const value = String(rules[field.key] ?? '');
+                    const opts = field.options ?? [];
+                    const canSegment =
+                      opts.length >= 2 &&
+                      opts.length <= 4 &&
+                      opts.every((o) => o.label.length <= 10);
+
+                    return (
+                      <div key={field.key} className="space-y-1">
+                        {canSegment ? (
+                          <GameSegmentedRow
+                            label={field.label}
+                            disabled={disabled}
+                            selectedId={value}
+                            onChange={(nextVal) => handleFieldUpdate(field, nextVal)}
+                            options={opts.map((opt) => ({
+                              id: opt.value,
+                              label: opt.label.replace('每回合随机出生点', '随机出生'),
+                            }))}
+                          />
+                        ) : (
+                          <div className="flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-5">
+                            <span className="sm:w-36 shrink-0 text-[13px] sm:text-sm font-medium text-[#DCE6F5]">
+                              {field.label}
+                            </span>
+                            <div className="w-full max-w-[260px]">
+                              <AppSelect
+                                ariaLabel={field.label}
+                                testId={`rule-select-${field.key}`}
+                                value={value}
+                                isDisabled={disabled}
+                                options={opts.map((opt) => ({
+                                  value: opt.value,
+                                  label: opt.label,
+                                }))}
+                                onChange={(val) => handleFieldUpdate(field, val)}
+                              />
+                            </div>
+                          </div>
+                        )}
+                        {fieldIssues.map((iss, idx) => (
+                          <p
+                            key={idx}
+                            className={`text-[11px] sm:pl-[164px] ${
+                              iss.severity === 'error' ? 'text-red-400' : 'text-amber-300'
+                            }`}
+                          >
+                            {iss.message}
+                          </p>
+                        ))}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              {/* 开关类：参考游戏双列整齐勾选网格 */}
+              {booleanFields.length > 0 && (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-x-10 lg:gap-x-14 gap-y-3.5">
+                  {booleanFields.map((field) => {
+                    const disabled = Boolean(field.isDisabled?.(rules));
+                    return (
+                      <GameCheckboxRow
+                        key={field.key}
+                        label={field.label}
+                        checked={Boolean(rules[field.key])}
+                        disabled={disabled}
+                        onChange={(checked) => handleFieldUpdate(field, checked)}
+                      />
+                    );
+                  })}
+                </div>
+              )}
+
+              {/* 数值步进类：双列开放式战术步进调节 */}
+              {numberFields.length > 0 && (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-x-10 lg:gap-x-14 gap-y-4">
+                  {numberFields.map((field) => {
+                    const fieldIssues = issuesByField.get(field.key) ?? [];
+                    const hasError = fieldIssues.some((i) => i.severity === 'error');
+                    const disabled = Boolean(field.isDisabled?.(rules));
+                    const value = rules[field.key];
+                    return (
+                      <div key={field.key} className="space-y-1">
+                        <GameStepperRow
+                          id={`rule-${field.key}`}
+                          label={field.label}
+                          testId={`rule-stepper-${field.key}`}
+                          value={typeof value === 'number' ? value : Number.NaN}
+                          min={field.min}
+                          max={field.max}
+                          step={field.step ?? (field.type === 'integer' ? 1 : 0.1)}
+                          integer={field.type === 'integer'}
+                          unit={field.unit}
+                          disabled={disabled}
+                          hasError={hasError}
+                          onChange={(next) => handleFieldUpdate(field, next)}
+                        />
+                        {fieldIssues.map((iss, idx) => (
+                          <p
+                            key={idx}
+                            className={`text-[11px] ${
+                              iss.severity === 'error' ? 'text-red-400' : 'text-amber-300'
+                            }`}
+                          >
+                            {iss.message}
+                          </p>
+                        ))}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              {/* 文本类（如地图码）：开放式输入行 + 矩形按钮 */}
+              {stringFields.length > 0 && (
+                <div className="space-y-4">
+                  {stringFields.map((field) => {
+                    const fieldIssues = issuesByField.get(field.key) ?? [];
+                    const hasError = fieldIssues.some((i) => i.severity === 'error');
+                    const disabled = Boolean(field.isDisabled?.(rules));
+                    const value = String(rules[field.key] ?? '');
+                    return (
+                      <div key={field.key} className="space-y-1.5">
+                        <div className="flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-5">
+                          <label
+                            htmlFor={`rule-${field.key}`}
+                            className="sm:w-36 shrink-0 text-[13px] sm:text-sm font-medium text-[#DCE6F5]"
+                          >
+                            {field.label}
+                          </label>
+                          <div className="flex-1 flex flex-wrap items-center gap-2 max-w-[460px]">
+                            <input
+                              id={`rule-${field.key}`}
+                              type="text"
+                              value={value}
+                              disabled={disabled}
+                              placeholder="留空自动生成随机地图"
+                              onChange={(e) => handleFieldUpdate(field, e.target.value)}
+                              className={`flex-1 min-w-[160px] h-9 px-3 text-xs font-mono-num rounded-[4px] bg-[#11192A]/90 text-[#F1F6FE] placeholder:text-[#667896] border focus:outline-none focus:border-[var(--accent)] ${
+                                hasError ? 'border-red-500' : 'border-white/14'
+                              }`}
+                            />
+                            {field.key === 'mapCode' && (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={handleRerollMapCode}
+                                  className="h-9 px-3.5 rounded-[4px] bg-white/[0.06] hover:bg-white/[0.12] border border-white/14 text-xs font-medium text-[#E8F0FC] inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors"
+                                >
+                                  <Dices className="w-3.5 h-3.5 text-[var(--accent)]" aria-hidden="true" />
+                                  随机
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={!value.trim()}
+                                  onClick={handleCopyMapCode}
+                                  className="h-9 px-3.5 rounded-[4px] bg-white/[0.06] hover:bg-white/[0.12] disabled:opacity-35 border border-white/14 text-xs font-medium text-[#E8F0FC] inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer disabled:cursor-not-allowed transition-colors"
+                                >
+                                  {copiedMapCode ? (
+                                    <Check className="w-3.5 h-3.5 text-emerald-400" aria-hidden="true" />
+                                  ) : (
+                                    <Copy className="w-3.5 h-3.5" aria-hidden="true" />
+                                  )}
+                                  {copiedMapCode ? '已复制' : '复制'}
+                                </button>
+                              </>
+                            )}
+                          </div>
+                        </div>
+                        {fieldIssues.map((iss, idx) => (
+                          <p
+                            key={idx}
+                            className={`text-[11px] sm:pl-[164px] ${
+                              iss.severity === 'error' ? 'text-red-400' : 'text-amber-300'
+                            }`}
+                          >
+                            {iss.message}
+                          </p>
+                        ))}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </section>
+    );
+  }
 
   return (
     <section aria-label="对局规则与预设" className="space-y-3.5">

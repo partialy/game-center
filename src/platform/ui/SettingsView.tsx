@@ -1,32 +1,16 @@
 import { useMemo, useRef, useState } from 'react';
-import { Button, Input, Modal } from '@heroui/react';
+import { Button, Modal } from '@heroui/react';
 import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import {
-  Activity,
   AlertCircle,
-  ArrowLeft,
   Check,
   Code2,
   Cpu,
-  Crosshair,
-  Database,
   Eye,
-  Gamepad2,
-  History,
-  Map as MapIcon,
-  Maximize2,
-  Minimize2,
-  Monitor,
-  Moon,
-  Package,
-  Palette,
   RotateCcw,
-  SlidersHorizontal,
-  Smartphone,
-  Sun,
   Trash2,
+  Undo2,
   Volume2,
-  VolumeX,
 } from 'lucide-react';
 import type {
   ArenaSeatConfig,
@@ -37,6 +21,7 @@ import type {
   PlayerSlotId,
   RulePreset,
   SingleMatchup,
+  SoundEventKind,
   ValidationIssue,
 } from '../games/contracts';
 import { RulePresetsPanel, RulesForm } from '../settings/RulesForm';
@@ -61,79 +46,16 @@ import {
 } from './PlayerSetupPanel';
 import { VisualKeyboard } from './VisualKeyboard';
 import {
-  AppSelect,
-  AppSlider,
-  AppSwitch,
-  ModeTabs,
-  PillSegmentedControl,
-  ThemeQuickToggle,
-} from './heroUiHelpers';
-
-type SettingsCategoryId =
-  | 'basic'
-  | 'map'
-  | 'controls'
-  | 'appearance'
-  | 'items'
-  | 'gameplay'
-  | 'data';
-
-interface SettingsCategoryMeta {
-  id: SettingsCategoryId;
-  label: string;
-  shortDesc: string;
-  ruleGroups?: string[];
-  icon: typeof SlidersHorizontal;
-}
-
-const SETTINGS_CATEGORIES: SettingsCategoryMeta[] = [
-  {
-    id: 'basic',
-    label: '基础',
-    shortDesc: '赛制 · 阵容',
-    ruleGroups: ['match'],
-    icon: SlidersHorizontal,
-  },
-  {
-    id: 'map',
-    label: '地图',
-    shortDesc: '迷宫 · 出生',
-    ruleGroups: ['map'],
-    icon: MapIcon,
-  },
-  {
-    id: 'controls',
-    label: '操控',
-    shortDesc: '转向 · 键位',
-    icon: Gamepad2,
-  },
-  {
-    id: 'appearance',
-    label: '画面',
-    shortDesc: '主题 · 音效',
-    icon: Palette,
-  },
-  {
-    id: 'items',
-    label: '道具',
-    shortDesc: '军械 · 刷新',
-    ruleGroups: ['drops', 'items', 'special'],
-    icon: Package,
-  },
-  {
-    id: 'gameplay',
-    label: '游戏',
-    shortDesc: '弹夹 · 手感',
-    ruleGroups: ['combat', 'advanced'],
-    icon: Crosshair,
-  },
-  {
-    id: 'data',
-    label: '数据',
-    shortDesc: '预设 · 战绩',
-    icon: Database,
-  },
-];
+  resolveFallbackCategory,
+  resolveVisibleSettingsCategories,
+  type SettingsCategoryId,
+} from './gameSettingsLogic';
+import {
+  GameCheckboxRow,
+  GameSectionHeader,
+  GameSegmentedRow,
+  GameSliderRow,
+} from './gameSettingsPrimitives';
 
 interface SettingsViewProps<TRules extends Record<string, unknown>> {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -175,9 +97,10 @@ interface SettingsViewProps<TRules extends Record<string, unknown>> {
 }
 
 /**
- * 游戏 App 风格模块化设置中心：
- * - 左侧固定分类导航 + 圆形单图标返回；顶部紧凑 56px Header（主题圆钮 / AI工坊 / 药丸分段器）
- * - 右下独立滚动工作区：全面去冗余描述，统一药丸分段器、圆形 +- 步进器、双列战备卡与道具军械库卡片网格
+ * 游戏原生全屏设置界面：
+ * - 顶部精简返回与标题条 + 右上角功能操作按钮
+ * - 左侧竖向分类导轨（发光分割线 + 当前项菱形定位指示）
+ * - 右侧开放式设置画布（无网页套盒卡片，采用双列勾选开关、连体挡位分段器与开放步进/滑块）
  */
 export function SettingsView<TRules extends Record<string, unknown>>({
   games,
@@ -224,9 +147,10 @@ export function SettingsView<TRules extends Record<string, unknown>>({
   );
   const [capturingTarget, setCapturingTarget] = useState<KeyCaptureTarget | null>(null);
   const [muted, setMuted] = useState(() => soundEngine.isMuted());
+  const [volume, setVolume] = useState(() => soundEngine.getVolume());
   const [hexDraft, setHexDraft] = useState<string | null>(null);
   const [clearModalOpen, setClearModalOpen] = useState(false);
-  const [dataFeedback, setDataFeedback] = useState<string | null>(null);
+  const [actionFeedback, setActionFeedback] = useState<string | null>(null);
 
   const {
     mode: themeMode,
@@ -237,9 +161,6 @@ export function SettingsView<TRules extends Record<string, unknown>>({
   } = useTheme();
 
   const {
-    isMobileOrTablet,
-    logicalWidth,
-    logicalHeight,
     virtualControlsOpacity,
     setVirtualControlsOpacity,
     fireButtonPos,
@@ -249,9 +170,6 @@ export function SettingsView<TRules extends Record<string, unknown>>({
     requestLandscapeFullscreen,
     exitFullscreen,
   } = useMobileViewport();
-
-  const isCompactNav = isMobileOrTablet || logicalWidth < 960 || logicalHeight <= 540;
-  const isCompactViewport = isCompactNav && logicalHeight <= 540;
 
   const mappedActions =
     rules.controlMode === 'intuitive'
@@ -266,18 +184,11 @@ export function SettingsView<TRules extends Record<string, unknown>>({
 
   const isSinglePlayerOnly = selectedGame.maxPlayers === 1;
   const visibleCategories = useMemo(
-    () =>
-      isSinglePlayerOnly
-        ? SETTINGS_CATEGORIES.filter((c) =>
-            ['basic', 'controls', 'appearance', 'data'].includes(c.id)
-          )
-        : SETTINGS_CATEGORIES,
-    [isSinglePlayerOnly]
+    () => resolveVisibleSettingsCategories(selectedGame),
+    [selectedGame]
   );
 
-  const effectiveCategory = visibleCategories.some((c) => c.id === activeCategory)
-    ? activeCategory
-    : 'basic';
+  const effectiveCategory = resolveFallbackCategory(activeCategory, visibleCategories);
 
   const isBrawl = !isSinglePlayerOnly && gameMode === 'brawl';
   const brawlHumanCount = arenaSeats.filter((s) => s.controller === 'human').length;
@@ -306,8 +217,14 @@ export function SettingsView<TRules extends Record<string, unknown>>({
     return counts;
   }, [ruleIssues, selectedGame.ruleFields, visibleCategories]);
 
-  const currentCategoryMeta =
-    visibleCategories.find((c) => c.id === effectiveCategory) ?? visibleCategories[0];
+  const botModels = selectedGame.botModels ?? [];
+
+  const showToast = (msg: string) => {
+    setActionFeedback(msg);
+    window.setTimeout(() => {
+      setActionFeedback((cur) => (cur === msg ? null : cur));
+    }, 2400);
+  };
 
   const handleSelectCategory = (nextId: SettingsCategoryId) => {
     if (nextId === effectiveCategory) return;
@@ -317,16 +234,6 @@ export function SettingsView<TRules extends Record<string, unknown>>({
     setActiveCategory(nextId);
     workspaceRef.current?.scrollTo({ top: 0, behavior: 'auto' });
   };
-
-  const shortModeLabel = isSinglePlayerOnly
-    ? '单人益智'
-    : gameMode === 'single'
-    ? '单人模式'
-    : gameMode === 'brawl'
-    ? 'AI乱斗'
-    : '多人模式';
-
-  const botModels = selectedGame.botModels ?? [];
 
   const handleApplyCustomHex = (raw: string) => {
     setHexDraft(raw);
@@ -339,246 +246,506 @@ export function SettingsView<TRules extends Record<string, unknown>>({
   const handleConfirmClearHistory = () => {
     onClearMatchHistory?.();
     setClearModalOpen(false);
-    setDataFeedback('已清空全部历史战绩与录像记录。');
-    window.setTimeout(() => setDataFeedback(null), 2600);
+    showToast('已清空全部历史战绩与录像记录');
   };
+
+  const handleResetActiveCategory = () => {
+    if (effectiveCategory === 'basic') {
+      if (selectedGame.ruleGroups.some((g) => g.id === 'match')) {
+        onResetGroupRules('match');
+      }
+      showToast('已恢复基础赛制默认设置');
+      return;
+    }
+    if (effectiveCategory === 'appearance') {
+      resetTheme();
+      setHexDraft(null);
+      showToast('已恢复默认图像与主题配色');
+      return;
+    }
+    if (effectiveCategory === 'gameplay') {
+      if (selectedGame.ruleGroups.some((g) => g.id === 'combat')) {
+        onResetGroupRules('combat');
+      }
+      if (selectedGame.ruleGroups.some((g) => g.id === 'advanced')) {
+        onResetGroupRules('advanced');
+      }
+      showToast('已恢复战斗规则默认参数');
+      return;
+    }
+    if (effectiveCategory === 'map') {
+      onResetGroupRules('map');
+      showToast('已恢复地图默认配置');
+      return;
+    }
+    if (effectiveCategory === 'items') {
+      for (const gid of ['drops', 'items', 'special']) {
+        if (selectedGame.ruleGroups.some((g) => g.id === gid)) {
+          onResetGroupRules(gid);
+        }
+      }
+      showToast('已恢复道具默认配置');
+      return;
+    }
+    if (effectiveCategory === 'controls') {
+      onResetBindings();
+      setVirtualControlsOpacity(55);
+      setFireButtonPos(null);
+      showToast('已恢复默认键位与触控设置');
+      return;
+    }
+    if (effectiveCategory === 'audio') {
+      soundEngine.resetDefaults();
+      setMuted(false);
+      setVolume(100);
+      showToast('已恢复默认声音设置');
+      return;
+    }
+    onResetAllRules();
+    showToast('已恢复当前游戏全部默认规则');
+  };
+
+  const handlePlaySoundSample = (kind: SoundEventKind) => {
+    if (muted) {
+      soundEngine.setMuted(false);
+      setMuted(false);
+    }
+    soundEngine.play(kind);
+  };
+
+  const audioSamples = useMemo<Array<{ label: string; kind: SoundEventKind }>>(() => {
+    if (selectedGame.id === 'sheep-match' || selectedGame.id === 'fruit-sort') {
+      return [
+        { label: '选牌音效', kind: 'sheep_pick' },
+        { label: '三消音效', kind: 'sheep_match' },
+        { label: '过关结算', kind: 'sheep_level_clear' },
+      ];
+    }
+    if (selectedGame.id === 'chroma-runner') {
+      return [
+        { label: '跃迁切色', kind: 'runner_switch' },
+        { label: '加速踏板', kind: 'runner_boost' },
+        { label: '赛道通关', kind: 'runner_clear' },
+      ];
+    }
+    if (selectedGame.id === 'arrow-sword') {
+      return [
+        { label: '箭雨齐射', kind: 'arrow_shoot' },
+        { label: '强化升级', kind: 'arrow_levelup' },
+        { label: '击败 Boss', kind: 'arrow_boss_down' },
+      ];
+    }
+    if (selectedGame.id === 'stickman-duel') {
+      return [
+        { label: '重拳挥剑', kind: 'stick_sword' },
+        { label: '格挡金鸣', kind: 'stick_sword_clang' },
+        { label: '回合胜利', kind: 'round_win' },
+      ];
+    }
+    return [
+      { label: '炮火发射', kind: 'fire_shotgun' },
+      { label: '道具拾取', kind: 'pickup' },
+      { label: '对局胜利', kind: 'match_win' },
+    ];
+  }, [selectedGame.id]);
 
   return (
     <MotionConfig reducedMotion="user">
-    <div
-      data-testid="settings-shell"
-      className="h-full w-full overflow-hidden flex bg-[var(--background)] text-[var(--foreground)]"
-    >
-      {/* 桌面端左侧固定导航栏 */}
-      {!isCompactNav && (
-        <aside
-          aria-label="设置分类导航"
-          className="flex w-[228px] lg:w-[244px] shrink-0 flex-col bg-[var(--surface)] border-r border-[var(--border)] h-full"
-        >
-          <div className="shrink-0 h-[56px] px-4 border-b border-[var(--separator)] flex items-center gap-3">
-            <Button
-              variant="secondary"
-              size="sm"
-              isIconOnly
+      <div
+        data-testid="settings-shell"
+        className="game-settings-shell h-full w-full overflow-hidden flex flex-col select-none"
+      >
+        {/* 顶部游戏设置顶栏（返回 + 标题 + 快捷切换游戏 / 右侧战术按钮） */}
+        <header className="shrink-0 h-14 sm:h-[62px] px-2.5 sm:px-6 lg:px-8 flex items-center justify-between gap-2 sm:gap-3 border-b border-white/[0.08] bg-gradient-to-b from-white/[0.03] to-transparent">
+          <div className="flex-1 flex items-center gap-1.5 sm:gap-4 min-w-0">
+            <button
+              type="button"
               data-testid="settings-back-btn"
               aria-label={inPausedMatch ? '返回暂停界面' : '返回'}
-              onPress={onBack}
-              className="!w-9 !h-9 !min-w-[36px] !p-0 !rounded-full shrink-0"
+              onClick={onBack}
+              className="w-9 h-9 sm:w-10 sm:h-10 rounded-[4px] flex items-center justify-center text-[#DCE6F5] hover:text-white hover:bg-white/[0.08] active:scale-95 transition-all cursor-pointer shrink-0 focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
             >
-              <ArrowLeft className="w-4 h-4" aria-hidden="true" />
-            </Button>
-            <h1 className="font-display text-base font-extrabold tracking-tight text-[var(--foreground)] truncate">
-              设置中心
+              <Undo2 className="w-5 h-5" aria-hidden="true" />
+            </button>
+
+            <h1 className="font-display text-sm sm:text-lg font-bold tracking-wider text-[#F3F7FE] whitespace-nowrap shrink-0">
+              设置
             </h1>
+
+            {games.length > 1 && (
+              <>
+                <span className="h-4 w-px bg-white/15 shrink-0" aria-hidden="true" />
+                <select
+                  aria-label="选择要配置的游戏"
+                  data-testid="settings-game-select"
+                  value={selectedGame.id}
+                  onChange={(e) => onSelectGame(e.target.value)}
+                  className="h-8 sm:h-9 px-2 sm:px-3 rounded-[4px] bg-white/[0.06] hover:bg-white/[0.1] border border-white/12 text-xs sm:text-[13px] font-medium text-[#E5EEF9] focus:outline-none focus:border-[var(--accent)] cursor-pointer min-w-0 w-full max-w-[104px] sm:max-w-[180px] truncate"
+                >
+                  {games.map((g) => (
+                    <option key={g.id} value={g.id} className="bg-[#11192B] text-[#EDF2FA]">
+                      {g.name}
+                    </option>
+                  ))}
+                </select>
+              </>
+            )}
           </div>
 
-          <nav className="flex-1 min-h-0 overflow-y-auto p-2.5 space-y-1">
-            {visibleCategories.map((cat) => {
-              const Icon = cat.icon;
-              const active = cat.id === effectiveCategory;
-              const errCount = errorCountByCategory.get(cat.id) ?? 0;
-              return (
-                <button
-                  key={cat.id}
-                  type="button"
-                  data-testid={`settings-cat-${cat.id}`}
-                  aria-current={active ? 'page' : undefined}
-                  onClick={() => handleSelectCategory(cat.id)}
-                  className={`w-full min-h-[46px] px-3 py-2 rounded-xl flex items-center gap-3 text-left transition-colors cursor-pointer ${
-                    active
-                      ? 'bg-[var(--accent)] text-[var(--accent-foreground)] shadow-xs'
-                      : 'text-[var(--foreground)] hover:bg-[var(--surface-secondary)]'
-                  }`}
-                >
-                  <Icon
-                    className={`w-4 h-4 shrink-0 ${
-                      active ? 'opacity-100' : 'text-[var(--muted)]'
-                    }`}
-                    aria-hidden="true"
-                  />
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-bold leading-tight">{cat.label}</span>
-                      {errCount > 0 && (
-                        <span
-                          className={`px-1.5 py-0.5 rounded-full text-[10px] font-mono-num font-bold leading-none ${
-                            active
-                              ? 'bg-white/20 text-[var(--accent-foreground)]'
-                              : 'bg-red-500/15 text-red-600 dark:text-red-400'
-                          }`}
-                        >
-                          {errCount}
-                        </span>
-                      )}
-                    </div>
-                    <div
-                      className={`text-[10px] truncate mt-0.5 ${
-                        active ? 'opacity-85' : 'text-[var(--muted)]'
-                      }`}
-                    >
-                      {cat.shortDesc}
-                    </div>
-                  </div>
-                </button>
-              );
-            })}
-          </nav>
-        </aside>
-      )}
+          <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
+            {selectedGame.aiSdk && (
+              <button
+                type="button"
+                data-testid="settings-open-studio-btn"
+                onClick={() => onOpenAiStudio('prompt')}
+                className="h-8 sm:h-9 px-2.5 sm:px-4 rounded-[4px] bg-white/[0.06] hover:bg-white/[0.12] border border-white/16 text-xs sm:text-[13px] font-medium text-[#EAF1FC] inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors"
+              >
+                <Code2 className="hidden sm:block w-3.5 h-3.5 text-[var(--accent)]" aria-hidden="true" />
+                <span>AI工坊</span>
+                {customBotScripts.length > 0 && (
+                  <span className="font-mono-num text-[var(--accent)]">
+                    {customBotScripts.length}
+                  </span>
+                )}
+              </button>
+            )}
 
-      {/* 右侧主列 */}
-      <div className="flex-1 min-w-0 min-h-0 flex flex-col h-full">
-        {/* 顶部 Header */}
-        <header
-          className={`shrink-0 bg-[var(--surface)] border-b border-[var(--border)] ${
-            isCompactNav ? 'px-3 py-2' : 'px-5 sm:px-6 h-[56px] flex items-center'
-          }`}
-        >
-          <div className="w-full flex flex-wrap items-center justify-between gap-2.5">
-            <div className="flex items-center gap-2.5 min-w-0">
-              {isCompactNav && (
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  isIconOnly
-                  data-testid="settings-mobile-back-btn"
-                  aria-label={inPausedMatch ? '返回暂停界面' : '返回'}
-                  onPress={onBack}
-                  className="!w-9 !h-9 !min-w-[36px] !p-0 !rounded-full shrink-0"
-                >
-                  <ArrowLeft className="w-4 h-4" aria-hidden="true" />
-                </Button>
-              )}
-              <div className="min-w-0 flex items-center">
-                <motion.h2
-                  key={`header-${activeCategory}-${shortModeLabel}`}
-                  initial={{ opacity: 0, y: navDirection * 5 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
-                  className="font-display text-base font-extrabold tracking-tight text-[var(--foreground)] truncate leading-none"
-                >
-                  {currentCategoryMeta.label}设置（{shortModeLabel}）
-                </motion.h2>
-              </div>
-            </div>
-
-            <div className="flex items-center gap-2 shrink-0">
-              {games.length > 1 && (
-                <div className="w-32">
-                  <AppSelect
-                    ariaLabel="选择要配置的游戏"
-                    value={selectedGame.id}
-                    options={games.map((g) => ({ value: g.id, label: g.name }))}
-                    onChange={onSelectGame}
-                  />
-                </div>
-              )}
-
-              <ThemeQuickToggle testId="settings-theme-quick-toggle" />
-
-              {selectedGame.aiSdk && (
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  data-testid="settings-open-studio-btn"
-                  onPress={() => onOpenAiStudio('prompt')}
-                  className="h-9 px-3.5 !rounded-full whitespace-nowrap shrink-0 font-semibold text-xs"
-                >
-                  <Code2 className="w-3.5 h-3.5 text-[var(--accent)]" aria-hidden="true" />
-                  <span>AI工坊</span>
-                  {customBotScripts.length > 0 && (
-                    <span className="font-mono-num text-[var(--accent)]">
-                      ({customBotScripts.length})
-                    </span>
-                  )}
-                </Button>
-              )}
-
-              {!isSinglePlayerOnly && (
-                <ModeTabs
-                  gameMode={gameMode}
-                  onChange={onGameModeChange}
-                  testIdPrefix="settings"
-                  compact={isCompactViewport}
-                />
-              )}
-            </div>
-          </div>
-
-          {/* 手机横屏 / 窄屏分类滑动药丸条 */}
-          {isCompactNav && (
-            <nav
-              aria-label="移动端设置分类"
-              className="mt-2 -mx-1 px-1 flex items-center gap-1.5 overflow-x-auto pb-0.5"
+            <button
+              type="button"
+              data-testid="settings-reset-active-btn"
+              onClick={handleResetActiveCategory}
+              className="h-8 sm:h-9 px-2.5 sm:px-4 rounded-[4px] bg-white/[0.06] hover:bg-white/[0.12] border border-white/16 text-xs sm:text-[13px] font-medium text-[#EAF1FC] inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors"
             >
+              <RotateCcw className="hidden sm:block w-3.5 h-3.5 text-[#9BB0CE]" aria-hidden="true" />
+              <span>恢复默认</span>
+            </button>
+          </div>
+        </header>
+
+        {/* 主体双栏游戏布局：左侧竖向分类导轨 + 右侧开放式设置画布 */}
+        <div className="flex-1 min-h-0 flex overflow-hidden">
+          {/* 左侧竖向分类导轨（桌面与移动端统一保持游戏原生竖排导轨） */}
+          <aside
+            aria-label="设置分类导航"
+            className="relative w-[84px] sm:w-[138px] md:w-[170px] shrink-0 h-full overflow-y-auto py-4 sm:py-6 flex flex-col"
+          >
+            {/* 右侧发光细分割线（内缩 6px 以给发光菱形留足完整展示空间，避免被滚动区裁切） */}
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute top-3 bottom-3 right-[6px] w-px bg-gradient-to-b from-transparent via-[#8EB0E0]/32 to-transparent"
+            />
+
+            <nav className="flex flex-col gap-1 sm:gap-1.5">
               {visibleCategories.map((cat) => {
-                const Icon = cat.icon;
                 const active = cat.id === effectiveCategory;
                 const errCount = errorCountByCategory.get(cat.id) ?? 0;
                 return (
                   <button
                     key={cat.id}
                     type="button"
-                    data-testid={`settings-mobile-cat-${cat.id}`}
+                    data-testid={`settings-cat-${cat.id}`}
                     aria-current={active ? 'page' : undefined}
                     onClick={() => handleSelectCategory(cat.id)}
-                    className={`min-h-[40px] px-3.5 py-1.5 rounded-full text-xs font-bold whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 border transition-colors cursor-pointer ${
+                    className={`relative w-full h-12 sm:h-[52px] pl-2 pr-3 sm:pl-4 sm:pr-5 flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-[var(--accent)] ${
                       active
-                        ? 'bg-[var(--accent)] text-[var(--accent-foreground)] border-transparent'
-                        : 'bg-[var(--surface-secondary)] text-[var(--foreground)] border-[var(--border)]'
+                        ? 'text-white font-semibold'
+                        : 'text-[#899AB5] hover:text-[#DDE7F6] font-medium'
                     }`}
                   >
-                    <Icon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                    <span>{cat.label}</span>
+                    {/* 当前项柔和横向光晕 */}
+                    {active && (
+                      <span
+                        aria-hidden="true"
+                        className="pointer-events-none absolute inset-y-0.5 left-0 right-[6px]"
+                        style={{
+                          background:
+                            'linear-gradient(90deg, transparent 0%, color-mix(in srgb, var(--accent) 26%, transparent) 100%)',
+                        }}
+                      />
+                    )}
+
+                    {/* 竖向导轨边缘发光菱形节点（居中落于发光细分割线上，完整无裁切） */}
+                    {active && (
+                      <span
+                        aria-hidden="true"
+                        className="pointer-events-none absolute right-[2.5px] top-1/2 -translate-y-1/2 w-[8px] h-[8px] rotate-45 bg-[var(--accent)] border border-white/85 shadow-[0_0_10px_var(--accent)]"
+                      />
+                    )}
+
+                    <span className="relative text-[13px] sm:text-[15px] tracking-wide">
+                      {cat.label}
+                    </span>
+
                     {errCount > 0 && (
-                      <span className="font-mono-num text-[10px]">({errCount})</span>
+                      <span className="relative font-mono-num text-[11px] font-bold text-red-400">
+                        {errCount}
+                      </span>
                     )}
                   </button>
                 );
               })}
             </nav>
-          )}
-        </header>
+          </aside>
 
-        {/* 右下侧独立滚动设置内容区（宽幅 1120px 游戏化网格布局） */}
-        <main
-          ref={workspaceRef}
-          data-testid="settings-workspace"
-          className="flex-1 min-h-0 overflow-y-auto px-3 sm:px-6 py-4 sm:py-5 drafting-surface"
-        >
-          <div className="max-w-[1120px] mx-auto space-y-4">
-            {inPausedMatch && (
-              <div
-                role="status"
-                className="flex items-center gap-2 px-3.5 py-2.5 text-xs font-medium rounded-xl bg-sky-500/10 border border-sky-500/30 text-sky-800 dark:text-sky-200"
-              >
-                <AlertCircle className="w-4 h-4 shrink-0" aria-hidden="true" />
-                <span>对局已暂停，修改将在下场生效。</span>
-              </div>
-            )}
+          {/* 右侧开放式设置画布 */}
+          <main
+            ref={workspaceRef}
+            data-testid="settings-workspace"
+            className="flex-1 min-w-0 min-h-0 overflow-y-auto px-4 sm:px-9 md:px-14 py-5 sm:py-7 select-text"
+          >
+            <div className="max-w-[920px] space-y-6 pb-8">
+              {inPausedMatch && (
+                <div
+                  role="status"
+                  className="flex items-center gap-2 px-3.5 py-2 text-xs font-medium rounded-[4px] bg-sky-500/12 border border-sky-400/30 text-sky-200"
+                >
+                  <AlertCircle className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span>对局已暂停，规则修改将在下场开局生效。</span>
+                </div>
+              )}
 
-            {storageNotice && (
-              <div
-                role="status"
-                className="flex items-center gap-2 px-3.5 py-2.5 text-xs font-medium rounded-xl bg-amber-500/12 border border-amber-500/35 text-amber-800 dark:text-amber-300"
-              >
-                <AlertCircle className="w-4 h-4 shrink-0" aria-hidden="true" />
-                <span>{storageNotice}</span>
-              </div>
-            )}
+              {storageNotice && (
+                <div
+                  role="status"
+                  className="flex items-center gap-2 px-3.5 py-2 text-xs font-medium rounded-[4px] bg-amber-500/12 border border-amber-400/30 text-amber-200"
+                >
+                  <AlertCircle className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span>{storageNotice}</span>
+                </div>
+              )}
 
-            <AnimatePresence mode="wait" initial={false}>
-              <motion.div
-                key={effectiveCategory}
-                data-testid={`settings-panel-${effectiveCategory}`}
-                initial={{ opacity: 0, y: navDirection * 10 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -navDirection * 6 }}
-                transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
-              >
-                {/* 1. 基础：3列紧凑赛制步进卡 + 双列玩家/AI战备卡或乱斗编队 */}
-                {effectiveCategory === 'basic' && (
-                  <div className="space-y-5">
+              {actionFeedback && (
+                <div
+                  role="status"
+                  className="flex items-center gap-2 px-3.5 py-2 text-xs font-medium rounded-[4px] bg-emerald-500/14 border border-emerald-400/35 text-emerald-200"
+                >
+                  <Check className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span>{actionFeedback}</span>
+                </div>
+              )}
+
+              <AnimatePresence mode="wait" initial={false}>
+                <motion.div
+                  key={`${selectedGame.id}-${effectiveCategory}`}
+                  data-testid={`settings-panel-${effectiveCategory}`}
+                  initial={{ opacity: 0, y: navDirection * 8 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -navDirection * 5 }}
+                  transition={{ duration: 0.14, ease: [0.22, 1, 0.36, 1] }}
+                >
+                  {/* 1. 基础：对战模式挡位 + 赛制开放式规则 + 玩家与 AI 阵容 */}
+                  {effectiveCategory === 'basic' && (
+                    <div className="space-y-7">
+                      {!isSinglePlayerOnly && (
+                        <GameSegmentedRow
+                          label="对战模式"
+                          selectedId={gameMode}
+                          onChange={(id) => onGameModeChange(id as GameMode)}
+                          hint="单人可与 AI 交手或观战；多人支持同屏双人；AI 乱斗支持 2～8 席混战。"
+                          options={[
+                            { id: 'single', label: '单人模式', testId: 'settings-mode-single' },
+                            { id: 'multi', label: '多人模式', testId: 'settings-mode-multi' },
+                            { id: 'brawl', label: 'AI 乱斗', testId: 'settings-mode-brawl' },
+                          ]}
+                        />
+                      )}
+
+                      {selectedGame.ruleGroups.some((g) => g.id === 'match') && (
+                        <RulesForm
+                          game={selectedGame}
+                          rules={rules}
+                          presets={presets}
+                          activePresetId={activePresetId}
+                          issues={ruleIssues}
+                          onChangeRules={onChangeRules}
+                          onSelectPreset={onSelectPreset}
+                          onSaveNewPreset={onSaveNewPreset}
+                          onDeletePreset={onDeletePreset}
+                          onResetAllRules={onResetAllRules}
+                          onResetGroupRules={onResetGroupRules}
+                          filterGroupIds={['match']}
+                          layout="game"
+                          hideHeader
+                          hidePresetBar
+                        />
+                      )}
+
+                      <div className="space-y-4">
+                        <GameSectionHeader
+                          title={isBrawl ? '乱斗席位编排' : '玩家与对手配置'}
+                        />
+                        {isBrawl ? (
+                          <ArenaRosterPanel
+                            game={selectedGame}
+                            seats={arenaSeats}
+                            customBotScripts={customBotScripts}
+                            rules={rules}
+                            onSeatsChange={onArenaSeatsChange}
+                            onApplyRecommendedMapSize={(cols, rows) =>
+                              onChangeRules({
+                                ...rules,
+                                gridCols: cols,
+                                gridRows: rows,
+                                mapCode: '',
+                              } as TRules)
+                            }
+                            onOpenAiStudio={onOpenAiStudio}
+                          />
+                        ) : (
+                          <PlayerSetupPanel
+                            profiles={isSinglePlayerOnly ? profiles.slice(0, 1) : profiles}
+                            actions={mappedActions}
+                            bindingsBySlot={bindingsBySlot}
+                            gameMode={isSinglePlayerOnly ? 'multi' : gameMode}
+                            singleMatchup={singleMatchup}
+                            onSingleMatchupChange={onSingleMatchupChange}
+                            botModels={selectedGame.botModels}
+                            customBotScripts={customBotScripts}
+                            aiModelBySlot={aiModelBySlot}
+                            onAiModelChange={onAiModelChange}
+                            onOpenAiStudio={selectedGame.aiSdk ? onOpenAiStudio : undefined}
+                            onProfileChange={onProfileChange}
+                            onBindingChange={onBindingChange}
+                            onResetBindings={onResetBindings}
+                            selectedSlotId={effectiveSelectedSlotId}
+                            onSelectSlot={setSelectedSlotId}
+                            capturingTarget={capturingTarget}
+                            onCapturingTargetChange={setCapturingTarget}
+                            hideKeybindings
+                          />
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* 2. 图像：主题挡位 + 强调色盘 + 画面/显示双列勾选 */}
+                  {effectiveCategory === 'appearance' && (
+                    <div className="space-y-7">
+                      <GameSegmentedRow
+                        label="界面风格"
+                        selectedId={themeMode}
+                        onChange={(key) => setThemeMode(key as ThemeMode)}
+                        hint="控制平台通用界面与弹窗的明暗模式，即时生效。"
+                        options={[
+                          { id: 'dark', label: '深色', testId: 'theme-mode-dark' },
+                          { id: 'light', label: '浅色', testId: 'theme-mode-light' },
+                          { id: 'system', label: '跟随系统', testId: 'theme-mode-system' },
+                        ]}
+                      />
+
+                      <div className="space-y-3">
+                        <div className="flex flex-col sm:flex-row sm:items-start gap-2.5 sm:gap-5">
+                          <span className="sm:w-36 shrink-0 text-[13px] sm:text-sm font-medium text-[#DCE6F5] sm:pt-2">
+                            主题强调色
+                          </span>
+
+                          <div className="flex-1 space-y-3">
+                            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 max-w-[540px]">
+                              {ACCENT_PRESETS.map((preset) => {
+                                const active =
+                                  accentHex.toUpperCase() === preset.hex.toUpperCase();
+                                return (
+                                  <button
+                                    key={preset.id}
+                                    type="button"
+                                    data-testid={`accent-preset-${preset.id}`}
+                                    aria-pressed={active}
+                                    onClick={() => {
+                                      setAccentHex(preset.hex);
+                                      setHexDraft(null);
+                                    }}
+                                    className={`h-10 px-3 rounded-[4px] border flex items-center gap-2.5 transition-colors cursor-pointer ${
+                                      active
+                                        ? 'border-[var(--accent)] bg-[color-mix(in_srgb,var(--accent)_18%,transparent)] text-white'
+                                        : 'border-white/12 bg-[#11192A]/85 text-[#B9C8DF] hover:border-white/25 hover:text-white'
+                                    }`}
+                                  >
+                                    <span
+                                      className="w-4 h-4 rounded-[3px] shrink-0 flex items-center justify-center"
+                                      style={{ backgroundColor: preset.hex }}
+                                    >
+                                      {active && (
+                                        <Check
+                                          className="w-3 h-3 text-white stroke-[3]"
+                                          aria-hidden="true"
+                                        />
+                                      )}
+                                    </span>
+                                    <span className="text-xs font-medium truncate">
+                                      {preset.label}
+                                    </span>
+                                  </button>
+                                );
+                              })}
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-3 pt-1">
+                              <label
+                                htmlFor="custom-accent-color-picker"
+                                className="inline-flex items-center gap-2 text-xs text-[#9BB0CE] cursor-pointer"
+                              >
+                                <span>自定义色值</span>
+                                <input
+                                  id="custom-accent-color-picker"
+                                  data-testid="accent-color-picker"
+                                  type="color"
+                                  value={accentHex}
+                                  onChange={(e) => {
+                                    setAccentHex(e.target.value);
+                                    setHexDraft(null);
+                                  }}
+                                  className="w-7 h-7 rounded-[3px] border border-white/20 bg-transparent cursor-pointer p-0.5"
+                                />
+                              </label>
+
+                              <input
+                                aria-label="自定义强调色 HEX 值"
+                                data-testid="accent-hex-input"
+                                type="text"
+                                maxLength={7}
+                                value={hexDraft ?? accentHex}
+                                onChange={(e) => handleApplyCustomHex(e.target.value)}
+                                onBlur={() => setHexDraft(null)}
+                                placeholder="#E85D3F"
+                                className="w-24 h-8 px-2.5 rounded-[4px] font-mono-num text-xs bg-[#11192A]/90 text-[#F1F6FE] border border-white/16 focus:outline-none focus:border-[var(--accent)]"
+                              />
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="space-y-4">
+                        <GameSectionHeader title="显示与调试选项" />
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-x-10 lg:gap-x-14 gap-y-4">
+                          {onToggleDevDebugMode && (
+                            <GameCheckboxRow
+                              label="帧率与调试叠加层"
+                              hint="对局内按 F3 亦可快速开关，实时展示 FPS、AI 决策耗时与弹道预测。"
+                              testId="settings-dev-debug-switch"
+                              checked={devDebugMode}
+                              onChange={() => onToggleDevDebugMode()}
+                            />
+                          )}
+
+                          {canRequestFullscreen && (
+                            <GameCheckboxRow
+                              label="全屏沉浸显示"
+                              hint="进入全屏游玩以获得更大视野与更顺手的移动端触控空间。"
+                              checked={isFullscreen}
+                              onChange={(next) =>
+                                void (next
+                                  ? requestLandscapeFullscreen()
+                                  : exitFullscreen())
+                              }
+                            />
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* 3. 战斗：开放式战斗与高级手感参数 */}
+                  {effectiveCategory === 'gameplay' && (
                     <RulesForm
                       game={selectedGame}
                       rules={rules}
@@ -591,656 +758,423 @@ export function SettingsView<TRules extends Record<string, unknown>>({
                       onDeletePreset={onDeletePreset}
                       onResetAllRules={onResetAllRules}
                       onResetGroupRules={onResetGroupRules}
-                      filterGroupIds={['match']}
-                      columns={3}
+                      filterGroupIds={['combat', 'advanced']}
+                      excludeFieldKeys={['controlMode']}
+                      layout="game"
                       hideHeader
                       hidePresetBar
                     />
+                  )}
 
-                    {isBrawl ? (
-                      <ArenaRosterPanel
-                        game={selectedGame}
-                        seats={arenaSeats}
-                        customBotScripts={customBotScripts}
-                        rules={rules}
-                        onSeatsChange={onArenaSeatsChange}
-                        onApplyRecommendedMapSize={(cols, rows) =>
-                          onChangeRules({
-                            ...rules,
-                            gridCols: cols,
-                            gridRows: rows,
-                            mapCode: '',
-                          } as TRules)
+                  {/* 4. 地图：开放式地图尺寸/模板/种子配置 */}
+                  {effectiveCategory === 'map' && (
+                    <RulesForm
+                      game={selectedGame}
+                      rules={rules}
+                      presets={presets}
+                      activePresetId={activePresetId}
+                      issues={ruleIssues}
+                      onChangeRules={onChangeRules}
+                      onSelectPreset={onSelectPreset}
+                      onSaveNewPreset={onSaveNewPreset}
+                      onDeletePreset={onDeletePreset}
+                      onResetAllRules={onResetAllRules}
+                      onResetGroupRules={onResetGroupRules}
+                      filterGroupIds={['map']}
+                      layout="game"
+                      hideHeader
+                      hidePresetBar
+                    />
+                  )}
+
+                  {/* 5. 道具：专属军械库或开放式掉落参数 */}
+                  {effectiveCategory === 'items' &&
+                    (selectedGame.id === 'tank-battle' ? (
+                      <TankItemsArmoryPanel
+                        rules={rules as unknown as TankBattleRules}
+                        issues={ruleIssues}
+                        onChangeRules={(next) =>
+                          onChangeRules(next as unknown as TRules)
                         }
-                        onOpenAiStudio={onOpenAiStudio}
+                      />
+                    ) : selectedGame.id === 'stickman-duel' ? (
+                      <StickmanItemsArmoryPanel
+                        rules={rules as unknown as StickmanDuelRules}
+                        issues={ruleIssues}
+                        onChangeRules={(next) =>
+                          onChangeRules(next as unknown as TRules)
+                        }
                       />
                     ) : (
-                      <PlayerSetupPanel
-                        profiles={isSinglePlayerOnly ? profiles.slice(0, 1) : profiles}
-                        actions={mappedActions}
-                        bindingsBySlot={bindingsBySlot}
-                        gameMode={isSinglePlayerOnly ? 'multi' : gameMode}
-                        singleMatchup={singleMatchup}
-                        onSingleMatchupChange={onSingleMatchupChange}
-                        botModels={selectedGame.botModels}
-                        customBotScripts={customBotScripts}
-                        aiModelBySlot={aiModelBySlot}
-                        onAiModelChange={onAiModelChange}
-                        onOpenAiStudio={selectedGame.aiSdk ? onOpenAiStudio : undefined}
-                        onProfileChange={onProfileChange}
-                        onBindingChange={onBindingChange}
-                        onResetBindings={onResetBindings}
-                        selectedSlotId={effectiveSelectedSlotId}
-                        onSelectSlot={setSelectedSlotId}
-                        capturingTarget={capturingTarget}
-                        onCapturingTargetChange={setCapturingTarget}
-                        hideKeybindings
+                      <RulesForm
+                        game={selectedGame}
+                        rules={rules}
+                        presets={presets}
+                        activePresetId={activePresetId}
+                        issues={ruleIssues}
+                        onChangeRules={onChangeRules}
+                        onSelectPreset={onSelectPreset}
+                        onSaveNewPreset={onSaveNewPreset}
+                        onDeletePreset={onDeletePreset}
+                        onResetAllRules={onResetAllRules}
+                        onResetGroupRules={onResetGroupRules}
+                        filterGroupIds={['drops', 'items', 'special']}
+                        layout="game"
+                        hideHeader
+                        hidePresetBar
                       />
-                    )}
-                  </div>
-                )}
+                    ))}
 
-                {/* 2. 地图：3列步进器（宽/高/环路）+ 地图码 + 药丸出生切换 */}
-                {effectiveCategory === 'map' && (
-                  <RulesForm
-                    game={selectedGame}
-                    rules={rules}
-                    presets={presets}
-                    activePresetId={activePresetId}
-                    issues={ruleIssues}
-                    onChangeRules={onChangeRules}
-                    onSelectPreset={onSelectPreset}
-                    onSaveNewPreset={onSaveNewPreset}
-                    onDeletePreset={onDeletePreset}
-                    onResetAllRules={onResetAllRules}
-                    onResetGroupRules={onResetGroupRules}
-                    filterGroupIds={['map']}
-                    columns={3}
-                    hideHeader
-                    hidePresetBar
-                  />
-                )}
-
-                {/* 3. 操控：药丸转向切换 + 紧凑触控参数 + 视觉键盘 */}
-                {effectiveCategory === 'controls' && (
-                  <div className="space-y-4">
-                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                  {/* 6. 操作：方向操控挡位 + 触控虚拟按键调节 + 键盘映射 */}
+                  {effectiveCategory === 'controls' && (
+                    <div className="space-y-7">
                       {typeof rules.controlMode === 'string' && (
-                        <section className="bg-[var(--surface)] border border-[var(--border)] rounded-2xl p-4 flex flex-col justify-between gap-3">
-                          <div className="flex flex-wrap items-center justify-between gap-2.5">
-                            <div className="flex items-center gap-2">
-                              <span className="w-7 h-7 rounded-lg bg-[var(--accent)]/12 text-[var(--accent)] flex items-center justify-center shrink-0">
-                                <Gamepad2 className="w-4 h-4" aria-hidden="true" />
-                              </span>
-                              <h3 className="text-sm font-bold text-[var(--foreground)]">
-                                方向操控
-                              </h3>
-                            </div>
-                            <PillSegmentedControl
-                              ariaLabel="操控模式"
-                              compact
-                              selectedKey={rules.controlMode}
-                              onChange={(key) =>
-                                onChangeRules({ ...rules, controlMode: key } as TRules)
-                              }
-                              options={[
-                                { id: 'intuitive', label: '直觉转向' },
-                                { id: 'classic', label: '经典坦克' },
-                              ]}
-                            />
-                          </div>
-                          <p className="text-xs text-[var(--muted)]">
-                            {rules.controlMode === 'intuitive'
-                              ? '按屏幕方向直接移动，炮口平滑跟随。'
-                              : '车头方向进退，左右键旋转车体。'}
-                          </p>
-                        </section>
+                        <GameSegmentedRow
+                          label="方向操控模式"
+                          selectedId={rules.controlMode}
+                          onChange={(key) =>
+                            onChangeRules({ ...rules, controlMode: key } as TRules)
+                          }
+                          description={
+                            rules.controlMode === 'intuitive'
+                              ? '直觉转向：按屏幕上下左右方向直接移动，炮口平滑跟随。'
+                              : '经典坦克：前进/后退沿车头轴线运动，左右键旋转车体。'
+                          }
+                          options={[
+                            { id: 'intuitive', label: '直觉转向' },
+                            { id: 'classic', label: '经典坦克' },
+                          ]}
+                        />
                       )}
 
-                      {/* 移动端触控虚拟按键 */}
-                      <section className="bg-[var(--surface)] border border-[var(--border)] rounded-2xl p-4 space-y-3">
-                        <div className="flex items-center justify-between gap-2">
-                          <div className="flex items-center gap-2">
-                            <span className="w-7 h-7 rounded-lg bg-[var(--accent)]/12 text-[var(--accent)] flex items-center justify-center shrink-0">
-                              <Smartphone className="w-4 h-4" aria-hidden="true" />
-                            </span>
-                            <h3 className="text-sm font-bold text-[var(--foreground)]">
-                              触控按键
-                            </h3>
-                          </div>
-                          <div className="flex items-center gap-1.5">
-                            {canRequestFullscreen && (
-                              <Button
-                                variant="secondary"
-                                size="sm"
-                                onPress={() =>
-                                  void (isFullscreen
-                                    ? exitFullscreen()
-                                    : requestLandscapeFullscreen())
-                                }
-                                className="h-8 px-3 !rounded-full text-xs font-semibold"
-                              >
-                                {isFullscreen ? (
-                                  <Minimize2 className="w-3.5 h-3.5" aria-hidden="true" />
-                                ) : (
-                                  <Maximize2 className="w-3.5 h-3.5" aria-hidden="true" />
-                                )}
-                                {isFullscreen ? '退出全屏' : '全屏'}
-                              </Button>
-                            )}
-                            <Button
-                              variant="secondary"
-                              size="sm"
-                              isDisabled={!fireButtonPos}
-                              onPress={() => setFireButtonPos(null)}
-                              className="h-8 px-3 !rounded-full text-xs font-semibold whitespace-nowrap"
-                            >
-                              重置开火位
-                            </Button>
-                          </div>
-                        </div>
+                      <div className="space-y-4">
+                        <GameSectionHeader title="触控与屏幕按键" />
 
-                        <AppSlider
+                        <GameSliderRow
                           label="虚拟按键透明度"
+                          hint="调节移动端摇杆与技能按钮的显示不透明度。"
+                          testId="settings-virtual-opacity-slider"
                           value={virtualControlsOpacity}
                           min={10}
                           max={80}
                           step={5}
                           unit="%"
-                          testId="settings-virtual-opacity-slider"
                           onChange={setVirtualControlsOpacity}
                         />
-                      </section>
-                    </div>
 
-                    {/* 桌面端键位绑定与视觉键盘 */}
-                    {humanProfiles.length > 0 ? (
+                        <div className="flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-5">
+                          <span className="sm:w-36 shrink-0 text-[13px] sm:text-sm font-medium text-[#DCE6F5]">
+                            开火按键位置
+                          </span>
+                          <div className="flex items-center gap-3">
+                            <span className="text-xs text-[#8E9FB9]">
+                              {fireButtonPos ? '已自定义拖拽位置' : '默认右下角锚点'}
+                            </span>
+                            <button
+                              type="button"
+                              disabled={!fireButtonPos}
+                              onClick={() => {
+                                setFireButtonPos(null);
+                                showToast('已重置开火按键位置');
+                              }}
+                              className="h-8 px-3 rounded-[4px] bg-white/[0.06] hover:bg-white/[0.12] disabled:opacity-35 border border-white/14 text-xs font-medium text-[#E8F0FC] whitespace-nowrap cursor-pointer disabled:cursor-not-allowed transition-colors"
+                            >
+                              重置默认位置
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+
                       <div className="space-y-4">
-                        <VisualKeyboard
-                          profiles={humanProfiles}
-                          actions={mappedActions}
-                          bindingsBySlot={bindingsBySlot}
-                          selectedSlotId={effectiveSelectedSlotId}
-                          capturingTarget={capturingTarget}
-                          onSelectSlot={setSelectedSlotId}
-                          onAssignKeyFromClick={(keyCode) => {
-                            if (!capturingTarget) return;
-                            onBindingChange(
-                              capturingTarget.slotId,
-                              capturingTarget.actionId,
-                              keyCode
-                            );
-                            setCapturingTarget(null);
+                        <GameSectionHeader
+                          title="键盘按键映射"
+                          action={
+                            humanProfiles.length > 0 ? (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  onResetBindings();
+                                  showToast('已恢复默认键位绑定');
+                                }}
+                                className="inline-flex items-center gap-1.5 text-xs text-[#90A2BE] hover:text-white transition-colors cursor-pointer whitespace-nowrap"
+                              >
+                                <RotateCcw className="w-3 h-3" aria-hidden="true" />
+                                恢复默认键位
+                              </button>
+                            ) : undefined
+                          }
+                        />
+
+                        {humanProfiles.length > 0 ? (
+                          <div className="space-y-4">
+                            <VisualKeyboard
+                              profiles={humanProfiles}
+                              actions={mappedActions}
+                              bindingsBySlot={bindingsBySlot}
+                              selectedSlotId={effectiveSelectedSlotId}
+                              capturingTarget={capturingTarget}
+                              onSelectSlot={setSelectedSlotId}
+                              onAssignKeyFromClick={(keyCode) => {
+                                if (!capturingTarget) return;
+                                onBindingChange(
+                                  capturingTarget.slotId,
+                                  capturingTarget.actionId,
+                                  keyCode
+                                );
+                                setCapturingTarget(null);
+                              }}
+                            />
+
+                            <PlayerSetupPanel
+                              profiles={humanProfiles}
+                              actions={mappedActions}
+                              bindingsBySlot={bindingsBySlot}
+                              gameMode="multi"
+                              singleMatchup="human_vs_ai"
+                              onProfileChange={onProfileChange}
+                              onBindingChange={onBindingChange}
+                              onResetBindings={onResetBindings}
+                              selectedSlotId={effectiveSelectedSlotId}
+                              onSelectSlot={setSelectedSlotId}
+                              capturingTarget={capturingTarget}
+                              onCapturingTargetChange={setCapturingTarget}
+                              keybindingsOnly
+                            />
+                          </div>
+                        ) : (
+                          <div
+                            data-testid="ai-spectate-keyboard-placeholder"
+                            aria-label="全 AI 观战模式说明"
+                            className="space-y-3"
+                          >
+                            <div className="flex items-center gap-2 text-xs text-[#95A7C4]">
+                              <Eye className="w-4 h-4 text-[var(--accent)]" aria-hidden="true" />
+                              <span>
+                                {isBrawl
+                                  ? `当前为全 AI 乱斗观战（${arenaSeats.length} 席），无需配置键盘映射`
+                                  : '当前为 AI vs AI 观战模式，无需配置键盘映射'}
+                              </span>
+                            </div>
+
+                            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                              {(isBrawl
+                                ? arenaSeats.map((seat) => ({
+                                    slotId: seat.slotId,
+                                    label: seat.name || seat.slotId.toUpperCase(),
+                                    colorHex: seat.colorHex,
+                                    selection: resolveSlotAiSelection(
+                                      seat.aiSource === 'custom'
+                                        ? `custom:${seat.aiModelId}`
+                                        : seat.aiModelId,
+                                      botModels,
+                                      customBotScripts
+                                    ),
+                                  }))
+                                : profiles.map((p) => ({
+                                    slotId: p.slotId,
+                                    label: p.slotId.toUpperCase(),
+                                    colorHex: p.colorHex,
+                                    selection: resolveSlotAiSelection(
+                                      aiModelBySlot[p.slotId],
+                                      botModels,
+                                      customBotScripts
+                                    ),
+                                  }))
+                              ).map((entry) => (
+                                <div
+                                  key={entry.slotId}
+                                  className="rounded-[4px] bg-white/[0.04] border border-white/10 px-3 py-2 space-y-1"
+                                >
+                                  <div className="flex items-center justify-between gap-1.5">
+                                    <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#EAF1FC] truncate">
+                                      <span
+                                        className="w-2.5 h-2.5 rounded-[2px] shrink-0"
+                                        style={{ backgroundColor: entry.colorHex }}
+                                      />
+                                      {entry.label}
+                                    </span>
+                                    {entry.selection && (
+                                      <span
+                                        className="text-[10px] font-mono-num font-bold shrink-0"
+                                        style={{ color: entry.selection.accentColor }}
+                                      >
+                                        {entry.selection.tierText.split(' · ')[0]}
+                                      </span>
+                                    )}
+                                  </div>
+                                  <div className="flex items-center gap-1 text-[11px] text-[#8E9FB9] truncate">
+                                    <Cpu className="w-3 h-3 shrink-0" aria-hidden="true" />
+                                    <span className="truncate">
+                                      {entry.selection?.displayName ?? '战术游击'}
+                                    </span>
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* 7. 声音：开关 + 主音量滑块 + 实时音效试听 */}
+                  {effectiveCategory === 'audio' && (
+                    <div className="space-y-7">
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-x-10 lg:gap-x-14 gap-y-4">
+                        <GameCheckboxRow
+                          label="局内合成音效"
+                          hint="包含射击、碰撞、卡牌消除、道具触发与结算提示音。"
+                          testId="settings-audio-mute-checkbox"
+                          checked={!muted}
+                          onChange={(enabled) => {
+                            soundEngine.setMuted(!enabled);
+                            setMuted(!enabled);
                           }}
                         />
-
-                        <PlayerSetupPanel
-                          profiles={humanProfiles}
-                          actions={mappedActions}
-                          bindingsBySlot={bindingsBySlot}
-                          gameMode="multi"
-                          singleMatchup="human_vs_ai"
-                          onProfileChange={onProfileChange}
-                          onBindingChange={onBindingChange}
-                          onResetBindings={onResetBindings}
-                          selectedSlotId={effectiveSelectedSlotId}
-                          onSelectSlot={setSelectedSlotId}
-                          capturingTarget={capturingTarget}
-                          onCapturingTargetChange={setCapturingTarget}
-                          keybindingsOnly
-                        />
                       </div>
-                    ) : (
-                      <section
-                        data-testid="ai-spectate-keyboard-placeholder"
-                        aria-label="全 AI 观战模式说明"
-                        className="bg-[var(--surface)] border border-[var(--border)] rounded-2xl p-4 space-y-3"
-                      >
-                        <div className="flex items-center gap-2.5">
-                          <span className="w-8 h-8 rounded-xl bg-[var(--accent)]/12 text-[var(--accent)] flex items-center justify-center shrink-0">
-                            <Eye className="w-4 h-4" aria-hidden="true" />
-                          </span>
-                          <h3 className="text-sm font-bold text-[var(--foreground)]">
-                            {isBrawl
-                              ? `全 AI 乱斗观战（${arenaSeats.length} 席）`
-                              : 'AI vs AI 观战（无需键盘映射）'}
-                          </h3>
-                        </div>
 
-                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                          {(isBrawl
-                            ? arenaSeats.map((seat) => ({
-                                slotId: seat.slotId,
-                                label: seat.name || seat.slotId.toUpperCase(),
-                                colorHex: seat.colorHex,
-                                selection: resolveSlotAiSelection(
-                                  seat.aiSource === 'custom'
-                                    ? `custom:${seat.aiModelId}`
-                                    : seat.aiModelId,
-                                  botModels,
-                                  customBotScripts
-                                ),
-                              }))
-                            : profiles.map((p) => ({
-                                slotId: p.slotId,
-                                label: p.slotId.toUpperCase(),
-                                colorHex: p.colorHex,
-                                selection: resolveSlotAiSelection(
-                                  aiModelBySlot[p.slotId],
-                                  botModels,
-                                  customBotScripts
-                                ),
-                              }))
-                          ).map((entry) => (
-                            <div
-                              key={entry.slotId}
-                              className="rounded-xl bg-[var(--surface-secondary)]/60 border border-[var(--border)] px-3 py-2.5 space-y-1"
+                      <GameSliderRow
+                        label="总音效音量"
+                        testId="settings-audio-volume-slider"
+                        value={volume}
+                        min={0}
+                        max={100}
+                        step={5}
+                        unit="%"
+                        disabled={muted}
+                        onChange={(nextVol) => {
+                          setVolume(soundEngine.setVolume(nextVol));
+                        }}
+                      />
+
+                      <div className="space-y-4">
+                        <GameSectionHeader title="当前游戏音效试听" />
+                        <div className="flex flex-wrap items-center gap-2.5">
+                          {audioSamples.map((sample) => (
+                            <button
+                              key={sample.kind}
+                              type="button"
+                              onClick={() => handlePlaySoundSample(sample.kind)}
+                              className="h-9 px-4 rounded-[4px] bg-[#131C2E] hover:bg-[#1A263E] border border-white/14 text-xs sm:text-[13px] font-medium text-[#E6EFFB] inline-flex items-center gap-2 whitespace-nowrap cursor-pointer transition-colors"
                             >
-                              <div className="flex items-center justify-between gap-1.5">
-                                <span className="inline-flex items-center gap-1.5 text-xs font-bold text-[var(--foreground)] truncate">
-                                  <span
-                                    className="w-2.5 h-2.5 rounded-full shrink-0"
-                                    style={{ backgroundColor: entry.colorHex }}
-                                  />
-                                  {entry.label}
-                                </span>
-                                {entry.selection && (
-                                  <span
-                                    className="text-[10px] font-mono-num font-bold shrink-0"
-                                    style={{ color: entry.selection.accentColor }}
-                                  >
-                                    {entry.selection.tierText.split(' · ')[0]}
-                                  </span>
-                                )}
-                              </div>
-                              <div className="flex items-center gap-1 text-xs font-semibold text-[var(--muted)] truncate">
-                                <Cpu className="w-3 h-3 shrink-0" aria-hidden="true" />
-                                <span className="truncate">
-                                  {entry.selection?.displayName ?? '战术游击'}
-                                </span>
-                              </div>
-                            </div>
+                              <Volume2 className="w-3.5 h-3.5 text-[var(--accent)]" aria-hidden="true" />
+                              <span>{sample.label}</span>
+                            </button>
                           ))}
                         </div>
-                      </section>
-                    )}
-                  </div>
-                )}
-
-                {/* 4. 画面：药丸主题切换 + 紧凑强调色卡 + 双列音效/调试 */}
-                {effectiveCategory === 'appearance' && (
-                  <div className="space-y-4">
-                    {/* 主题与强调色统一视觉卡 */}
-                    <section className="bg-[var(--surface)] border border-[var(--border)] rounded-2xl p-4 space-y-4">
-                      <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[var(--separator)]">
-                        <div className="flex items-center gap-2">
-                          <span className="w-7 h-7 rounded-lg bg-[var(--accent)]/12 text-[var(--accent)] flex items-center justify-center shrink-0">
-                            <Palette className="w-4 h-4" aria-hidden="true" />
-                          </span>
-                          <h3 className="text-sm font-bold text-[var(--foreground)]">
-                            主题与配色
-                          </h3>
-                        </div>
-
-                        <div className="flex flex-wrap items-center gap-2">
-                          <PillSegmentedControl
-                            ariaLabel="外观模式"
-                            compact
-                            selectedKey={themeMode}
-                            onChange={(key) => setThemeMode(key as ThemeMode)}
-                            options={[
-                              {
-                                id: 'light',
-                                label: '浅色',
-                                icon: <Sun className="w-3.5 h-3.5" aria-hidden="true" />,
-                                testId: 'theme-mode-light',
-                              },
-                              {
-                                id: 'dark',
-                                label: '深色',
-                                icon: <Moon className="w-3.5 h-3.5" aria-hidden="true" />,
-                                testId: 'theme-mode-dark',
-                              },
-                              {
-                                id: 'system',
-                                label: '跟随系统',
-                                icon: <Monitor className="w-3.5 h-3.5" aria-hidden="true" />,
-                                testId: 'theme-mode-system',
-                              },
-                            ]}
-                          />
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            data-testid="theme-reset-btn"
-                            onPress={() => {
-                              resetTheme();
-                              setHexDraft(null);
-                            }}
-                            className="h-9 px-3 !rounded-full text-xs font-semibold"
-                          >
-                            <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
-                            重置
-                          </Button>
-                        </div>
                       </div>
+                    </div>
+                  )}
 
-                      {/* 强调色 6 组预设 */}
-                      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
-                        {ACCENT_PRESETS.map((preset) => {
-                          const active =
-                            accentHex.toUpperCase() === preset.hex.toUpperCase();
-                          return (
-                            <button
-                              key={preset.id}
-                              type="button"
-                              data-testid={`accent-preset-${preset.id}`}
-                              aria-pressed={active}
-                              onClick={() => {
-                                setAccentHex(preset.hex);
-                                setHexDraft(null);
-                              }}
-                              className={`min-h-[46px] px-3 py-2 rounded-xl border flex items-center gap-2.5 transition-all cursor-pointer ${
-                                active
-                                  ? 'border-[var(--accent)] bg-[var(--accent)]/12 ring-2 ring-[var(--accent)]/25'
-                                  : 'border-[var(--border)] bg-[var(--surface-secondary)]/55 hover:border-[var(--accent)]/50'
-                              }`}
-                            >
-                              <span
-                                className="w-6 h-6 rounded-full shrink-0 flex items-center justify-center shadow-xs"
-                                style={{ backgroundColor: preset.hex }}
-                              >
-                                {active && (
-                                  <Check
-                                    className="w-3.5 h-3.5 text-white drop-shadow"
-                                    aria-hidden="true"
-                                  />
-                                )}
-                              </span>
-                              <span className="text-xs font-bold text-[var(--foreground)] truncate">
-                                {preset.label}
-                              </span>
-                            </button>
-                          );
-                        })}
-                      </div>
-
-                      {/* 自定义取色行 */}
-                      <div className="pt-2.5 border-t border-[var(--separator)] flex flex-wrap items-center gap-3">
-                        <label
-                          htmlFor="custom-accent-color-picker"
-                          className="inline-flex items-center gap-2 text-xs font-semibold text-[var(--foreground)] cursor-pointer"
-                        >
-                          <span>自定义色</span>
-                          <input
-                            id="custom-accent-color-picker"
-                            data-testid="accent-color-picker"
-                            type="color"
-                            value={accentHex}
-                            onChange={(e) => {
-                              setAccentHex(e.target.value);
-                              setHexDraft(null);
-                            }}
-                            className="w-8 h-8 rounded-full border border-[var(--border)] bg-transparent cursor-pointer p-0.5"
-                          />
-                        </label>
-                        <Input
-                          aria-label="自定义强调色 HEX 值"
-                          data-testid="accent-hex-input"
-                          type="text"
-                          maxLength={7}
-                          value={hexDraft ?? accentHex}
-                          onChange={(e) => handleApplyCustomHex(e.target.value)}
-                          onBlur={() => setHexDraft(null)}
-                          placeholder="#E85D3F"
-                          className="w-28 h-9 px-3 font-mono-num text-xs bg-[var(--field-background)] text-[var(--field-foreground)] border border-[var(--field-border)] rounded-full"
+                  {/* 8. 数据：规则预设 + 本地数据开放式统计行 */}
+                  {effectiveCategory === 'data' && (
+                    <div className="space-y-7">
+                      <div className="space-y-4">
+                        <GameSectionHeader title="规则预设管理" />
+                        <RulePresetsPanel
+                          presets={presets}
+                          activePresetId={activePresetId}
+                          issues={ruleIssues}
+                          onSelectPreset={onSelectPreset}
+                          onSaveNewPreset={onSaveNewPreset}
+                          onDeletePreset={onDeletePreset}
+                          onResetAllRules={onResetAllRules}
                         />
                       </div>
-                    </section>
 
-                    {/* 音效与调试双列紧凑开关卡 */}
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                      <section className="bg-[var(--surface)] border border-[var(--border)] rounded-2xl px-4 py-3.5 flex items-center justify-between gap-3">
-                        <div className="flex items-center gap-3 min-w-0">
-                          <span className="w-9 h-9 rounded-xl bg-[var(--accent)]/12 text-[var(--accent)] flex items-center justify-center shrink-0">
-                            {muted ? (
-                              <VolumeX className="w-4 h-4 text-[var(--muted)]" aria-hidden="true" />
-                            ) : (
-                              <Volume2 className="w-4 h-4" aria-hidden="true" />
-                            )}
-                          </span>
-                          <div className="min-w-0">
-                            <div className="text-sm font-bold text-[var(--foreground)] truncate">
-                              战场音效
-                            </div>
-                            <div className="text-[11px] text-[var(--muted)] truncate">
-                              开火 · 反弹 · 爆破
-                            </div>
-                          </div>
-                        </div>
-                        <AppSwitch
-                          ariaLabel="开启战场合成音效"
-                          isSelected={!muted}
-                          onChange={() => setMuted(soundEngine.toggleMute())}
-                        />
-                      </section>
+                      <div className="space-y-4">
+                        <GameSectionHeader title="本地存储与战绩" />
 
-                      {onToggleDevDebugMode && (
-                        <section className="bg-[var(--surface)] border border-[var(--border)] rounded-2xl px-4 py-3.5 flex items-center justify-between gap-3">
-                          <div className="flex items-center gap-3 min-w-0">
-                            <span className="w-9 h-9 rounded-xl bg-[var(--accent)]/12 text-[var(--accent)] flex items-center justify-center shrink-0">
-                              <Activity className="w-4 h-4" aria-hidden="true" />
-                            </span>
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-x-10 lg:gap-x-14 gap-y-5">
+                          <div className="flex items-center justify-between gap-4 py-1">
                             <div className="min-w-0">
-                              <div className="text-sm font-bold text-[var(--foreground)] truncate">
-                                调试叠加层
+                              <div className="text-[13px] sm:text-sm font-medium text-[#DCE6F5]">
+                                本地 AI 脚本库
                               </div>
-                              <div className="text-[11px] font-mono-num text-[var(--muted)] truncate">
-                                FPS / AI 预测 · F3
+                              <div className="text-xs text-[#8899B4] font-mono-num mt-0.5">
+                                已保存 {customBotScripts.length} 份自定义脚本
                               </div>
                             </div>
+                            {selectedGame.aiSdk && (
+                              <button
+                                type="button"
+                                onClick={() => onOpenAiStudio('editor')}
+                                className="h-9 px-3.5 rounded-[4px] bg-white/[0.06] hover:bg-white/[0.12] border border-white/15 text-xs font-medium text-[#EAF1FC] whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+                              >
+                                管理脚本
+                              </button>
+                            )}
                           </div>
-                          <AppSwitch
-                            ariaLabel="开启开发者调试模式"
-                            testId="settings-dev-debug-switch"
-                            isSelected={devDebugMode}
-                            onChange={() => onToggleDevDebugMode()}
-                          />
-                        </section>
-                      )}
-                    </div>
-                  </div>
-                )}
 
-                {/* 5. 道具：游戏化军械库卡片网格（坦克大战 7 卡 / 火柴人决斗 4 卡，点击弹窗调校） */}
-                {activeCategory === 'items' &&
-                  (selectedGame.id === 'tank-battle' ? (
-                    <TankItemsArmoryPanel
-                      rules={rules as unknown as TankBattleRules}
-                      issues={ruleIssues}
-                      onChangeRules={(next) =>
-                        onChangeRules(next as unknown as TRules)
-                      }
-                    />
-                  ) : selectedGame.id === 'stickman-duel' ? (
-                    <StickmanItemsArmoryPanel
-                      rules={rules as unknown as StickmanDuelRules}
-                      issues={ruleIssues}
-                      onChangeRules={(next) =>
-                        onChangeRules(next as unknown as TRules)
-                      }
-                    />
-                  ) : (
-                    <RulesForm
-                      game={selectedGame}
-                      rules={rules}
-                      presets={presets}
-                      activePresetId={activePresetId}
-                      issues={ruleIssues}
-                      onChangeRules={onChangeRules}
-                      onSelectPreset={onSelectPreset}
-                      onSaveNewPreset={onSaveNewPreset}
-                      onDeletePreset={onDeletePreset}
-                      onResetAllRules={onResetAllRules}
-                      onResetGroupRules={onResetGroupRules}
-                      filterGroupIds={['drops', 'items', 'special']}
-                      columns={3}
-                      hideHeader
-                      hidePresetBar
-                    />
-                  ))}
-
-                {/* 6. 游戏：3列圆形步进器（常规火力 / 高级手感，药丸切换，无文字墙） */}
-                {activeCategory === 'gameplay' && (
-                  <RulesForm
-                    game={selectedGame}
-                    rules={rules}
-                    presets={presets}
-                    activePresetId={activePresetId}
-                    issues={ruleIssues}
-                    onChangeRules={onChangeRules}
-                    onSelectPreset={onSelectPreset}
-                    onSaveNewPreset={onSaveNewPreset}
-                    onDeletePreset={onDeletePreset}
-                    onResetAllRules={onResetAllRules}
-                    onResetGroupRules={onResetGroupRules}
-                    filterGroupIds={['combat', 'advanced']}
-                    excludeFieldKeys={['controlMode']}
-                    columns={3}
-                    hideHeader
-                    hidePresetBar
-                  />
-                )}
-
-                {/* 7. 数据：预设管理 + 游戏风数字统计双卡 */}
-                {activeCategory === 'data' && (
-                  <div className="space-y-4">
-                    <RulePresetsPanel
-                      presets={presets}
-                      activePresetId={activePresetId}
-                      issues={ruleIssues}
-                      onSelectPreset={onSelectPreset}
-                      onSaveNewPreset={onSaveNewPreset}
-                      onDeletePreset={onDeletePreset}
-                      onResetAllRules={onResetAllRules}
-                    />
-
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                      <section className="bg-[var(--surface)] border border-[var(--border)] rounded-2xl p-4 flex items-center justify-between gap-4">
-                        <div className="flex items-center gap-3 min-w-0">
-                          <span className="w-11 h-11 rounded-2xl bg-[var(--accent)]/12 text-[var(--accent)] flex items-center justify-center shrink-0">
-                            <Code2 className="w-5 h-5" aria-hidden="true" />
-                          </span>
-                          <div className="min-w-0">
-                            <div className="text-xs font-semibold text-[var(--muted)]">
-                              本地 AI 脚本库
+                          <div className="flex items-center justify-between gap-4 py-1">
+                            <div className="min-w-0">
+                              <div className="text-[13px] sm:text-sm font-medium text-[#DCE6F5]">
+                                对局历史战绩
+                              </div>
+                              <div className="text-xs text-[#8899B4] font-mono-num mt-0.5">
+                                共计 {matchHistoryCount} 场对局记录
+                              </div>
                             </div>
-                            <div className="font-display text-2xl font-extrabold font-mono-num text-[var(--foreground)] leading-tight">
-                              {customBotScripts.length}
-                              <span className="text-xs font-sans font-semibold text-[var(--muted)] ml-1">
-                                份
-                              </span>
-                            </div>
+                            <button
+                              type="button"
+                              data-testid="settings-clear-history-btn"
+                              disabled={!onClearMatchHistory || matchHistoryCount === 0}
+                              onClick={() => setClearModalOpen(true)}
+                              className="h-9 px-3.5 rounded-[4px] bg-red-500/14 hover:bg-red-500/24 disabled:opacity-35 border border-red-400/35 text-xs font-medium text-red-200 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer disabled:cursor-not-allowed transition-colors"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                              清空记录
+                            </button>
                           </div>
                         </div>
-                        {selectedGame.aiSdk && (
-                          <Button
-                            variant="secondary"
-                            size="sm"
-                            onPress={() => onOpenAiStudio('editor')}
-                            className="h-9 px-3.5 !rounded-full font-semibold shrink-0"
-                          >
-                            管理脚本
-                          </Button>
-                        )}
-                      </section>
-
-                      <section className="bg-[var(--surface)] border border-[var(--border)] rounded-2xl p-4 flex items-center justify-between gap-4">
-                        <div className="flex items-center gap-3 min-w-0">
-                          <span className="w-11 h-11 rounded-2xl bg-[var(--surface-secondary)] text-[var(--foreground)] border border-[var(--border)] flex items-center justify-center shrink-0">
-                            <History className="w-5 h-5" aria-hidden="true" />
-                          </span>
-                          <div className="min-w-0">
-                            <div className="text-xs font-semibold text-[var(--muted)]">
-                              对局历史记录
-                            </div>
-                            <div className="font-display text-2xl font-extrabold font-mono-num text-[var(--foreground)] leading-tight">
-                              {matchHistoryCount}
-                              <span className="text-xs font-sans font-semibold text-[var(--muted)] ml-1">
-                                场
-                              </span>
-                            </div>
-                          </div>
-                        </div>
-                        <Button
-                          variant="danger-soft"
-                          size="sm"
-                          data-testid="settings-clear-history-btn"
-                          isDisabled={!onClearMatchHistory || matchHistoryCount === 0}
-                          onPress={() => setClearModalOpen(true)}
-                          className="h-9 px-3.5 !rounded-full font-semibold shrink-0"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                          清空
-                        </Button>
-                      </section>
+                      </div>
                     </div>
+                  )}
+                </motion.div>
+              </AnimatePresence>
+            </div>
+          </main>
+        </div>
 
-                    {dataFeedback && (
-                      <p
-                        role="status"
-                        className="text-xs font-semibold text-emerald-600 dark:text-emerald-400"
-                      >
-                        {dataFeedback}
-                      </p>
-                    )}
-                  </div>
-                )}
-              </motion.div>
-            </AnimatePresence>
-          </div>
-        </main>
+        {/* 二次确认清空历史战绩弹窗 */}
+        <Modal.Backdrop
+          isOpen={clearModalOpen}
+          onOpenChange={setClearModalOpen}
+          variant="opaque"
+        >
+          <Modal.Container placement="center" size="sm">
+            <Modal.Dialog className="bg-[#131C2E] text-[#EDF2FA] border border-white/16 rounded-lg p-5 shadow-2xl space-y-4">
+              <Modal.Header className="space-y-1">
+                <Modal.Heading className="text-base font-bold text-[#F3F7FE]">
+                  确认清空历史战绩？
+                </Modal.Heading>
+              </Modal.Header>
+              <Modal.Body className="text-xs text-[#94A5C0] leading-relaxed">
+                将永久删除 {matchHistoryCount} 场对局战绩与录像数据，规则预设与 AI 脚本库不受影响。
+              </Modal.Body>
+              <Modal.Footer className="flex items-center justify-end gap-2 pt-2">
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onPress={() => setClearModalOpen(false)}
+                  className="h-9 px-4 !rounded-[4px]"
+                >
+                  取消
+                </Button>
+                <Button
+                  variant="danger"
+                  size="sm"
+                  data-testid="confirm-clear-history-btn"
+                  onPress={handleConfirmClearHistory}
+                  className="h-9 px-4 !rounded-[4px] font-bold"
+                >
+                  确认清空
+                </Button>
+              </Modal.Footer>
+            </Modal.Dialog>
+          </Modal.Container>
+        </Modal.Backdrop>
       </div>
-
-      {/* HeroUI Modal 二次确认清空历史战绩 */}
-      <Modal.Backdrop
-        isOpen={clearModalOpen}
-        onOpenChange={setClearModalOpen}
-        variant="opaque"
-      >
-        <Modal.Container placement="center" size="sm">
-          <Modal.Dialog className="bg-[var(--overlay)] text-[var(--overlay-foreground)] border border-[var(--border)] rounded-2xl p-5 shadow-2xl space-y-4">
-            <Modal.Header className="space-y-1">
-              <Modal.Heading className="text-base font-extrabold text-[var(--foreground)]">
-                确认清空历史战绩？
-              </Modal.Heading>
-            </Modal.Header>
-            <Modal.Body className="text-xs text-[var(--muted)] leading-relaxed">
-              将永久删除 {matchHistoryCount} 场对局战绩与录像数据，规则预设与 AI 脚本库不受影响。
-            </Modal.Body>
-            <Modal.Footer className="flex items-center justify-end gap-2 pt-2">
-              <Button
-                variant="secondary"
-                size="sm"
-                onPress={() => setClearModalOpen(false)}
-                className="h-9 px-4 !rounded-full"
-              >
-                取消
-              </Button>
-              <Button
-                variant="danger"
-                size="sm"
-                data-testid="confirm-clear-history-btn"
-                onPress={handleConfirmClearHistory}
-                className="h-9 px-4 !rounded-full font-bold"
-              >
-                确认清空
-              </Button>
-            </Modal.Footer>
-          </Modal.Dialog>
-        </Modal.Container>
-      </Modal.Backdrop>
-    </div>
     </MotionConfig>
   );
 }

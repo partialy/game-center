@@ -13,17 +13,26 @@ import {
   type SheepMatchAiDecision,
 } from '../levels/aiPlanner';
 import {
+  createSheepLevel2Stream,
   generateSheepMatchLevel,
+  getLevel2ReserveRemaining,
   recomputeTileOcclusion,
   SHEEP_LAYOUT,
   SHEEP_LOGICAL_W,
+  SHEEP_STACK_INSET_X,
+  SHEEP_STACK_STEP_X,
   SHEEP_TILE_H,
   SHEEP_TILE_W,
+  type SheepLevel2StreamController,
+  shouldRefillLevel2Stream,
   shuffleBoardTilesSolvably,
+  spawnNextLevel2Wave,
 } from '../levels/levelGenerator';
 import {
+  alignLevel2PlayableTileCount,
   generateFreshSheepMapCode,
   getDefaultSheepRules,
+  normalizeLevel2CardCount,
   seedFromSheepMapCode,
 } from '../rules';
 import type {
@@ -37,13 +46,15 @@ import type {
 } from '../types';
 
 export const TRAY_CAPACITY = 7;
+export const TRAY_SLOT_GAP = 3.5;
+export const TRAY_INNER_PAD_X = 12;
 
 const AI_PREVIEW_SECONDS = 0.16;
 const AI_INTERVAL_SECONDS = 0.22;
 
 export function computeTraySlotCenter(index: number): { x: number; y: number } {
   const slotW = SHEEP_TILE_W;
-  const gap = 6;
+  const gap = TRAY_SLOT_GAP;
   const totalW = TRAY_CAPACITY * slotW + (TRAY_CAPACITY - 1) * gap;
   const startX = SHEEP_LAYOUT.boardCenterX - totalW / 2 + slotW / 2;
   return {
@@ -56,6 +67,7 @@ export class SheepMatchSession implements GameSession<SheepMatchWorld> {
   private readonly snapshot: MatchLaunchSnapshot<SheepMatchRules>;
   private readonly rules: SheepMatchRules;
   private world: SheepMatchWorld;
+  private level2Stream: SheepLevel2StreamController | null = null;
   private matchResult: MatchResultEvent | null = null;
   private shuffleCounter = 0;
   private aiTimer = 0;
@@ -63,7 +75,11 @@ export class SheepMatchSession implements GameSession<SheepMatchWorld> {
 
   constructor(snapshot: MatchLaunchSnapshot<SheepMatchRules>) {
     this.snapshot = snapshot;
-    this.rules = snapshot.rules ?? getDefaultSheepRules();
+    const rawRules = snapshot.rules ?? getDefaultSheepRules();
+    this.rules = {
+      ...rawRules,
+      level2CardCount: normalizeLevel2CardCount(rawRules.level2CardCount),
+    };
     const startLevel: SheepMatchLevel = this.rules.startingLevel === 2 ? 2 : 1;
     const mapCode =
       this.rules.mapCode?.trim() || generateFreshSheepMapCode(snapshot.sessionSeed);
@@ -80,7 +96,24 @@ export class SheepMatchSession implements GameSession<SheepMatchWorld> {
     carryAiAutoPlay = false,
     carryAiMovesCount = 0
   ): SheepMatchWorld {
-    const tiles = generateSheepMatchLevel(level, seed);
+    const level2PlannedTiles = alignLevel2PlayableTileCount(this.rules.level2CardCount);
+    let tiles: SheepTile[];
+    let totalTilesInLevel: number;
+    let reserveRemaining = 0;
+
+    if (level === 2) {
+      const created = createSheepLevel2Stream(this.rules.level2CardCount, seed);
+      this.level2Stream = created.stream;
+      tiles = created.initialTiles;
+      totalTilesInLevel = created.stream.totalPlannedTiles;
+      reserveRemaining = getLevel2ReserveRemaining(created.stream);
+    } else {
+      this.level2Stream = null;
+      tiles = generateSheepMatchLevel(1, seed);
+      totalTilesInLevel = tiles.length;
+      reserveRemaining = 0;
+    }
+
     this.aiPendingAction = null;
     this.aiTimer = carryAiAutoPlay ? 0.18 : 0;
     return {
@@ -89,7 +122,9 @@ export class SheepMatchSession implements GameSession<SheepMatchWorld> {
       level1BannerTimer: 0,
       seed,
       mapCode,
-      totalTilesInLevel: tiles.length,
+      totalTilesInLevel,
+      reserveRemaining,
+      level2PlannedTiles,
       clearedCount: 0,
       matchesCount: carryMatchesCount,
       elapsedSeconds: carryElapsedSeconds,
@@ -119,6 +154,22 @@ export class SheepMatchSession implements GameSession<SheepMatchWorld> {
       },
       pendingSounds: [],
     };
+  }
+
+  /** 按需懒加载补入一小批第 2 关储备牌（每批 <= 36 张，< 1ms），避免大牌量卡顿 */
+  private tryRefillLevel2Stream(): void {
+    if (!this.level2Stream || this.world.level !== 2) return;
+    if (!shouldRefillLevel2Stream(this.level2Stream, this.world.tiles)) return;
+
+    const spawned = spawnNextLevel2Wave(
+      this.level2Stream,
+      this.world.tiles,
+      this.world.tray
+    );
+    if (spawned > 0) {
+      this.world.reserveRemaining = getLevel2ReserveRemaining(this.level2Stream);
+      this.world.layoutRevision += 1;
+    }
   }
 
   getWorldState(): SheepMatchWorld {
@@ -213,10 +264,11 @@ export class SheepMatchSession implements GameSession<SheepMatchWorld> {
       this.world.aiMovesCount += 1;
     }
 
-    // 从场景中移除该牌并刷新其余牌遮挡状态
+    // 从场景中移除该牌并刷新其余牌遮挡状态，随后按需流式补入少量底层储备牌
     this.world.tiles.splice(idx, 1);
     recomputeTileOcclusion(this.world.tiles);
     this.world.layoutRevision += 1;
+    this.tryRefillLevel2Stream();
 
     // 决定插入卡槽的位置（同水果相邻聚合）
     let insertIdx = this.world.tray.length;
@@ -631,10 +683,10 @@ export class SheepMatchSession implements GameSession<SheepMatchWorld> {
         tx = boardCenterX + tile.gx * tileW;
         ty = boardOriginY + tile.gy * faceH;
       } else if (tile.zone === 'leftStack') {
-        tx = 52 + tile.stackIndex * 5.2;
+        tx = SHEEP_STACK_INSET_X + tile.stackIndex * SHEEP_STACK_STEP_X;
         ty = stackY;
       } else if (tile.zone === 'rightStack') {
-        tx = SHEEP_LOGICAL_W - 52 - tile.stackIndex * 5.2;
+        tx = SHEEP_LOGICAL_W - SHEEP_STACK_INSET_X - tile.stackIndex * SHEEP_STACK_STEP_X;
         ty = stackY;
       } else {
         tx = holdingStartX + tile.stackIndex * (tileW + 8);
@@ -716,12 +768,21 @@ export class SheepMatchSession implements GameSession<SheepMatchWorld> {
       }
     }
 
+    // 若储备池尚有未生成卡牌，按需分批补入
+    if (this.world.outcome === 'playing' && this.world.reserveRemaining > 0) {
+      this.tryRefillLevel2Stream();
+    }
+
     // 推进 AI 代打（在三消结算完成后决策，确保状态最新）
     this.stepAiAutoPlay(dt);
 
     // 胜负判定
     if (this.world.outcome === 'playing') {
-      if (this.world.tiles.length === 0 && this.world.tray.length === 0) {
+      if (
+        this.world.tiles.length === 0 &&
+        this.world.tray.length === 0 &&
+        this.world.reserveRemaining === 0
+      ) {
         this.world.aiTargetTileId = null;
         this.aiPendingAction = null;
         if (this.world.level === 1) {
@@ -760,7 +821,7 @@ export class SheepMatchSession implements GameSession<SheepMatchWorld> {
 
   getHudState(): HudState {
     const p1 = this.snapshot.players[0];
-    const remaining = this.world.tiles.length;
+    const remaining = this.world.tiles.length + this.world.reserveRemaining;
     const pct =
       this.world.totalTilesInLevel > 0
         ? Math.round((this.world.clearedCount / this.world.totalTilesInLevel) * 100)
@@ -792,6 +853,7 @@ export class SheepMatchSession implements GameSession<SheepMatchWorld> {
         this.world.level,
         this.world.outcome,
         remaining,
+        this.world.reserveRemaining,
         this.world.tray.length,
         this.world.toolUses.remove,
         this.world.toolUses.undo,

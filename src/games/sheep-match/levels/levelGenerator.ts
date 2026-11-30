@@ -1,6 +1,10 @@
 import { DeterministicRng } from '../../tank-battle/map/rng';
 import { FRUIT_CATALOG } from '../assets/fruitCatalog';
-import type { FruitKind, SheepMatchLevel, SheepTile } from '../types';
+import {
+  alignLevel2PlayableTileCount,
+  SHEEP_LEVEL2_DEFAULT_CARDS,
+} from '../rules';
+import type { FruitKind, SheepMatchLevel, SheepTile, TraySlotTile } from '../types';
 
 export const SHEEP_LOGICAL_W = 540;
 export const SHEEP_LOGICAL_H = 650;
@@ -8,6 +12,14 @@ export const SHEEP_TILE_W = 56;
 export const SHEEP_TILE_LIP = 6;
 export const SHEEP_FACE_H = 56;
 export const SHEEP_TILE_H = SHEEP_FACE_H + SHEEP_TILE_LIP; // 62
+export const SHEEP_STACK_INSET_X = 96;
+export const SHEEP_STACK_STEP_X = 5.2;
+
+/** 第 2 关单屏活跃上限与流式补牌参数（防止 400–1000 张全量生成造成开局/渲染卡顿） */
+export const SHEEP_ACTIVE_INITIAL_CAP = 180;
+export const SHEEP_REFILL_TRIGGER_TILES = 138;
+export const SHEEP_STREAM_WAVE_SIZE = 36;
+export const SHEEP_MAX_VISIBLE_STACK = 18;
 
 export const SHEEP_LAYOUT = {
   boardCenterX: SHEEP_LOGICAL_W / 2,
@@ -15,9 +27,9 @@ export const SHEEP_LAYOUT = {
   tileW: SHEEP_TILE_W,
   tileH: SHEEP_TILE_H,
   faceH: SHEEP_FACE_H,
-  stackY: 422,
-  holdingY: 488,
-  trayY: 566,
+  stackY: 418,
+  holdingY: 492,
+  trayY: 582,
 } as const;
 
 export interface TileGeometryLike {
@@ -69,17 +81,16 @@ export function computeTileTargetPosition(
   }
 
   if (tile.zone === 'leftStack') {
-    const baseLeftX = 52;
     return {
-      x: baseLeftX + tile.stackIndex * 5.2,
+      x: SHEEP_STACK_INSET_X + tile.stackIndex * SHEEP_STACK_STEP_X,
       y: stackY,
     };
   }
 
   if (tile.zone === 'rightStack') {
-    const baseRightX = SHEEP_LOGICAL_W - 52;
+    const baseRightX = SHEEP_LOGICAL_W - SHEEP_STACK_INSET_X;
     return {
-      x: baseRightX - tile.stackIndex * 5.2,
+      x: baseRightX - tile.stackIndex * SHEEP_STACK_STEP_X,
       y: stackY,
     };
   }
@@ -102,8 +113,8 @@ function buildLevel1Slots(): RawSlot[] {
     for (let col = -1; col <= 1; col += 1) {
       slots.push({
         id: nextId++,
-        gx: col * 1.38,
-        gy: 0.75 + row * 1.45,
+        gx: col * 1.56,
+        gy: 0.65 + row * 1.5,
         layer: 0,
         zone: 'board',
         stackIndex: 0,
@@ -115,8 +126,8 @@ function buildLevel1Slots(): RawSlot[] {
     for (let col = -1; col <= 1; col += 1) {
       slots.push({
         id: nextId++,
-        gx: col * 1.38,
-        gy: 1.13 + row * 1.45,
+        gx: col * 1.56,
+        gy: 1.03 + row * 1.5,
         layer: 1,
         zone: 'board',
         stackIndex: 0,
@@ -142,48 +153,15 @@ export function doBoardPositionsOverlap(
 }
 
 /**
- * 第二关（不规则错位迷阵）：
- * 参照经典“羊了个羊”非矩形、非整层平铺的不规则轮廓：
+ * 第二关不规则错位迷阵坐标模板（共 189 个经典不规则坐标）：
  * - 包含左上缺角、中腰内收台阶、右翼纵列、下左突出翼、底中下探舌部及镂空错位孤岛；
- * - 每放一张牌自动取“所有与其发生矩形交叠的已有牌最高层 + 1”，不再受限于整层顺序，
- *   任意上层遮挡牌一经移走，露出的下层牌立刻解锁可拾取；
- * - 189 张主棋盘 + 左右各 18 张盲盒叠牌 = 225 张（75 组三消，涵盖全部 16 种水果）。
+ * - 既可供小牌量（100–180 张）分层均匀抽样，也可供大牌量（400–1000 张）分批流式补牌复用。
  */
-function buildLevel2Slots(seed: number): RawSlot[] {
-  const rng = new DeterministicRng(seed ^ 0x4f1bbcdc);
-  const mirrorSign = rng.next() < 0.5 ? 1 : -1;
-  const boardSlots: RawSlot[] = [];
-  const boardPositions: Array<{ x: number; y: number }> = [];
-  let nextId = 1;
-
-  const pushBoardCard = (rawGx: number, gy: number) => {
-    const gx = rawGx * mirrorSign;
-    const probe: RawSlot = {
-      id: nextId,
-      gx,
-      gy,
-      layer: 0,
-      zone: 'board',
-      stackIndex: 0,
-    };
-    const pos = computeTileTargetPosition(probe);
-    let layer = 0;
-    for (let i = 0; i < boardSlots.length; i += 1) {
-      if (doBoardPositionsOverlap(pos, boardPositions[i])) {
-        if (boardSlots[i].layer + 1 > layer) {
-          layer = boardSlots[i].layer + 1;
-        }
-      }
-    }
-    probe.layer = layer;
-    boardSlots.push(probe);
-    boardPositions.push(pos);
-    nextId += 1;
-  };
-
+function buildLevel2TemplatePoints(): Array<readonly [number, number]> {
+  const points: Array<readonly [number, number]> = [];
   const pushPoints = (pts: ReadonlyArray<readonly [number, number]>) => {
-    for (const [gx, gy] of pts) {
-      pushBoardCard(gx, gy);
+    for (let i = 0; i < pts.length; i += 1) {
+      points.push(pts[i]);
     }
   };
 
@@ -365,10 +343,88 @@ function buildLevel2Slots(seed: number): RawSlot[] {
     [0.55, 1.22],
   ]);
 
+  return points;
+}
+
+const LEVEL2_TEMPLATE_POINTS: ReadonlyArray<readonly [number, number]> =
+  buildLevel2TemplatePoints();
+
+function selectStratifiedPoints(
+  template: ReadonlyArray<readonly [number, number]>,
+  count: number
+): Array<readonly [number, number]> {
+  const total = template.length;
+  if (count <= 0) return [];
+  if (count >= total) return [...template];
+  const selected: Array<readonly [number, number]> = [];
+  const step = total / count;
+  for (let i = 0; i < count; i += 1) {
+    const idx = Math.min(total - 1, Math.floor(i * step));
+    selected.push(template[idx]);
+  }
+  return selected;
+}
+
+function layoutBoardPointsAsSlots(
+  points: ReadonlyArray<readonly [number, number]>,
+  mirrorSign: 1 | -1,
+  startId: number
+): { slots: RawSlot[]; nextId: number; maxLayer: number } {
+  const boardSlots: RawSlot[] = [];
+  const boardPositions: Array<{ x: number; y: number }> = [];
+  let nextId = startId;
+  let maxLayer = 0;
+
+  for (let p = 0; p < points.length; p += 1) {
+    const [rawGx, gy] = points[p];
+    const gx = rawGx * mirrorSign;
+    const probe: RawSlot = {
+      id: nextId,
+      gx,
+      gy,
+      layer: 0,
+      zone: 'board',
+      stackIndex: 0,
+    };
+    const pos = computeTileTargetPosition(probe);
+    let layer = 0;
+    for (let i = 0; i < boardSlots.length; i += 1) {
+      if (doBoardPositionsOverlap(pos, boardPositions[i])) {
+        if (boardSlots[i].layer + 1 > layer) {
+          layer = boardSlots[i].layer + 1;
+        }
+      }
+    }
+    probe.layer = layer;
+    if (layer > maxLayer) maxLayer = layer;
+    boardSlots.push(probe);
+    boardPositions.push(pos);
+    nextId += 1;
+  }
+
+  return { slots: boardSlots, nextId, maxLayer };
+}
+
+function buildLevel2Slots(
+  seed: number,
+  boardCount = 189,
+  leftStackCount = 18,
+  rightStackCount = 18,
+  startId = 1
+): { slots: RawSlot[]; nextId: number; mirrorSign: 1 | -1 } {
+  const rng = new DeterministicRng(seed ^ 0x4f1bbcdc);
+  const mirrorSign: 1 | -1 = rng.next() < 0.5 ? 1 : -1;
+  const chosenPoints = selectStratifiedPoints(LEVEL2_TEMPLATE_POINTS, boardCount);
+  const { slots: boardSlots, nextId: afterBoardId } = layoutBoardPointsAsSlots(
+    chosenPoints,
+    mirrorSign,
+    startId
+  );
+
+  let nextId = afterBoardId;
   const slots: RawSlot[] = [...boardSlots];
 
-  // 左侧盲盒叠牌堆：18 张
-  for (let i = 0; i < 18; i += 1) {
+  for (let i = 0; i < leftStackCount; i += 1) {
     slots.push({
       id: nextId++,
       gx: 0,
@@ -379,8 +435,7 @@ function buildLevel2Slots(seed: number): RawSlot[] {
     });
   }
 
-  // 右侧盲盒叠牌堆：18 张
-  for (let i = 0; i < 18; i += 1) {
+  for (let i = 0; i < rightStackCount; i += 1) {
     slots.push({
       id: nextId++,
       gx: 0,
@@ -391,7 +446,7 @@ function buildLevel2Slots(seed: number): RawSlot[] {
     });
   }
 
-  return slots; // 总计 189 + 18 + 18 = 225 张 = 75 组三消
+  return { slots, nextId, mirrorSign };
 }
 
 /** 判断同一牌堆内 lower 是否被 upper 遮挡 */
@@ -818,18 +873,42 @@ export function shuffleBoardTilesSolvably(
   }
 }
 
-export function generateSheepMatchLevel(
-  level: SheepMatchLevel,
-  seed: number
-): SheepTile[] {
-  const slots = level === 1 ? buildLevel1Slots() : buildLevel2Slots(seed);
-  const fruitBySlotId = assignFruitsToSlots(
-    slots,
-    level,
-    seed ^ (level * 0x9e3779b9)
-  );
+function drawBatchFruitCounts(
+  remainingTripletsByFruit: Map<FruitKind, number>,
+  batchTriplets: number,
+  rand: () => number
+): Map<FruitKind, number> {
+  const counts = new Map<FruitKind, number>();
+  for (let k = 0; k < batchTriplets; k += 1) {
+    let totalW = 0;
+    const pool: Array<{ fruit: FruitKind; rem: number }> = [];
+    for (const [fruit, rem] of remainingTripletsByFruit.entries()) {
+      if (rem > 0) {
+        pool.push({ fruit, rem });
+        totalW += rem;
+      }
+    }
+    if (pool.length === 0) break;
+    let roll = rand() * totalW;
+    let picked = pool[pool.length - 1].fruit;
+    for (let i = 0; i < pool.length; i += 1) {
+      roll -= pool[i].rem;
+      if (roll <= 0) {
+        picked = pool[i].fruit;
+        break;
+      }
+    }
+    remainingTripletsByFruit.set(picked, (remainingTripletsByFruit.get(picked) ?? 1) - 1);
+    counts.set(picked, (counts.get(picked) ?? 0) + 3);
+  }
+  return counts;
+}
 
-  const tiles: SheepTile[] = slots.map((slot) => {
+function instantiateTilesFromSlots(
+  slots: RawSlot[],
+  fruitBySlotId: Map<number, FruitKind>
+): SheepTile[] {
+  return slots.map((slot) => {
     const pos = computeTileTargetPosition(slot);
     return {
       id: slot.id,
@@ -851,7 +930,364 @@ export function generateSheepMatchLevel(
       alpha: 1,
     };
   });
+}
 
+export interface SheepLevel2StreamController {
+  totalPlannedTiles: number;
+  mirrorSign: 1 | -1;
+  seed: number;
+  waveIndex: number;
+  nextTileId: number;
+  reserveBoardRemaining: number;
+  reserveLeftRemaining: number;
+  reserveRightRemaining: number;
+  remainingTripletsByFruit: Map<FruitKind, number>;
+}
+
+export function getLevel2ReserveRemaining(
+  stream: SheepLevel2StreamController | null
+): number {
+  if (!stream) return 0;
+  return (
+    stream.reserveBoardRemaining +
+    stream.reserveLeftRemaining +
+    stream.reserveRightRemaining
+  );
+}
+
+/**
+ * 创建第 2 关分批流式生成器：
+ * - 开局仅实例化至多 SHEEP_ACTIVE_INITIAL_CAP（180）张活跃卡牌，无论目标为 400 张还是 1000 张均毫秒级零卡顿启动；
+ * - 其余卡牌保留在轻量储备池（仅记录张数与水果三元组配额，零对象分配），游玩过程中随消耗按 3 的倍数分批平滑补入底层与盲盒堆尾。
+ */
+export function createSheepLevel2Stream(
+  configuredCardCount: number,
+  seed: number
+): {
+  initialTiles: SheepTile[];
+  stream: SheepLevel2StreamController;
+} {
+  const totalPlannedTiles = alignLevel2PlayableTileCount(configuredCardCount);
+  const stackPerSideTotal = Math.max(
+    9,
+    Math.min(84, Math.floor((totalPlannedTiles * 0.085) / 3) * 3)
+  );
+  const boardTotal = totalPlannedTiles - 2 * stackPerSideTotal;
+
+  let initLeft: number;
+  let initRight: number;
+  let initBoard: number;
+  if (totalPlannedTiles <= SHEEP_ACTIVE_INITIAL_CAP) {
+    initLeft = stackPerSideTotal;
+    initRight = stackPerSideTotal;
+    initBoard = boardTotal;
+  } else {
+    initLeft = Math.min(15, stackPerSideTotal);
+    initRight = Math.min(15, stackPerSideTotal);
+    initBoard = SHEEP_ACTIVE_INITIAL_CAP - initLeft - initRight;
+  }
+
+  const rng = new DeterministicRng(seed ^ (2 * 0x9e3779b9));
+  const rand = () => rng.next();
+  const allFruits = FRUIT_CATALOG.map((f) => f.kind);
+  const shuffledKinds = shuffleInPlace([...allFruits], rand);
+  const totalTriplets = Math.floor(totalPlannedTiles / 3);
+  const remainingTripletsByFruit = new Map<FruitKind, number>();
+  for (let i = 0; i < totalTriplets; i += 1) {
+    const f = shuffledKinds[i % shuffledKinds.length];
+    remainingTripletsByFruit.set(f, (remainingTripletsByFruit.get(f) ?? 0) + 1);
+  }
+
+  const { slots, nextId, mirrorSign } = buildLevel2Slots(
+    seed,
+    initBoard,
+    initLeft,
+    initRight,
+    1
+  );
+  const initTriplets = Math.floor(slots.length / 3);
+  const initFruitCounts = drawBatchFruitCounts(
+    remainingTripletsByFruit,
+    initTriplets,
+    rand
+  );
+  const order = buildTopologicalClearOrder(slots, rand);
+  const fruitBySlotId = assignFruitsAlongBoundedOrder(
+    order,
+    initFruitCounts,
+    [],
+    [],
+    rand
+  );
+
+  const initialTiles = instantiateTilesFromSlots(slots, fruitBySlotId);
+  recomputeTileOcclusion(initialTiles);
+
+  const stream: SheepLevel2StreamController = {
+    totalPlannedTiles,
+    mirrorSign,
+    seed,
+    waveIndex: 1,
+    nextTileId: nextId,
+    reserveBoardRemaining: boardTotal - initBoard,
+    reserveLeftRemaining: stackPerSideTotal - initLeft,
+    reserveRightRemaining: stackPerSideTotal - initRight,
+    remainingTripletsByFruit,
+  };
+
+  return { initialTiles, stream };
+}
+
+export function shouldRefillLevel2Stream(
+  stream: SheepLevel2StreamController | null,
+  activeTiles: SheepTile[]
+): boolean {
+  if (!stream) return false;
+  const totalReserve = getLevel2ReserveRemaining(stream);
+  if (totalReserve <= 0) return false;
+
+  const lowActive = activeTiles.length <= SHEEP_REFILL_TRIGGER_TILES;
+  if (lowActive && stream.reserveBoardRemaining > 0) {
+    return true;
+  }
+
+  let leftCount = 0;
+  let rightCount = 0;
+  for (let i = 0; i < activeTiles.length; i += 1) {
+    const z = activeTiles[i].zone;
+    if (z === 'leftStack') leftCount += 1;
+    else if (z === 'rightStack') rightCount += 1;
+  }
+  const canRefillLeft =
+    stream.reserveLeftRemaining > 0 &&
+    leftCount <= SHEEP_MAX_VISIBLE_STACK - 3 &&
+    (lowActive || leftCount <= 9);
+  const canRefillRight =
+    stream.reserveRightRemaining > 0 &&
+    rightCount <= SHEEP_MAX_VISIBLE_STACK - 3 &&
+    (lowActive || rightCount <= 9);
+  return canRefillLeft || canRefillRight;
+}
+
+/**
+ * 懒加载补入一小批第 2 关储备牌（每批严格为 3 的倍数、至多 36 张，< 1ms）：
+ * - 新主棋盘牌优先埋入当前活跃牌堆正下方（layer 严格低于已有牌），绝不覆盖已露出的可点击牌；
+ * - 新盲盒牌从左右盲盒堆尾部补入并限制同屏展示 <= 18 张，千张模式也不越界、不掉帧。
+ */
+export function spawnNextLevel2Wave(
+  stream: SheepLevel2StreamController,
+  activeTiles: SheepTile[],
+  tray: TraySlotTile[]
+): number {
+  const totalReserve = getLevel2ReserveRemaining(stream);
+  if (totalReserve <= 0) return 0;
+
+  let curLeft = 0;
+  let curRight = 0;
+  const existingBoardPos: Array<{ x: number; y: number }> = [];
+  for (let i = 0; i < activeTiles.length; i += 1) {
+    const t = activeTiles[i];
+    if (t.zone === 'leftStack') curLeft += 1;
+    else if (t.zone === 'rightStack') curRight += 1;
+    else if (t.zone === 'board') {
+      existingBoardPos.push(computeTileTargetPosition(t));
+    }
+  }
+
+  const leftRoom = Math.max(0, SHEEP_MAX_VISIBLE_STACK - curLeft);
+  const rightRoom = Math.max(0, SHEEP_MAX_VISIBLE_STACK - curRight);
+
+  const addLeft = Math.min(
+    stream.reserveLeftRemaining,
+    Math.floor(leftRoom / 3) * 3,
+    curLeft <= 9 ? 6 : 3
+  );
+  const addRight = Math.min(
+    stream.reserveRightRemaining,
+    Math.floor(rightRoom / 3) * 3,
+    curRight <= 9 ? 6 : 3
+  );
+  const boardBudget = Math.max(0, SHEEP_STREAM_WAVE_SIZE - addLeft - addRight);
+  const addBoard = Math.min(stream.reserveBoardRemaining, boardBudget);
+
+  const waveSize = addBoard + addLeft + addRight;
+  if (waveSize <= 0) return 0;
+
+  const waveRng = new DeterministicRng(
+    stream.seed ^ Math.imul(stream.waveIndex, 0x85ebca6b)
+  );
+  const rand = () => waveRng.next();
+
+  const waveSlots: RawSlot[] = [];
+  let nextId = stream.nextTileId;
+  let boardLayerShift = 0;
+
+  if (addBoard > 0) {
+    const indices = Array.from({ length: LEVEL2_TEMPLATE_POINTS.length }, (_, i) => i);
+    shuffleInPlace(indices, rand);
+
+    const coveredPts: Array<readonly [number, number]> = [];
+    const fallbackPts: Array<readonly [number, number]> = [];
+    const { boardCenterX, boardOriginY, tileW, faceH } = SHEEP_LAYOUT;
+
+    for (let k = 0; k < indices.length; k += 1) {
+      const pt = LEVEL2_TEMPLATE_POINTS[indices[k]];
+      const px = boardCenterX + pt[0] * stream.mirrorSign * tileW;
+      const py = boardOriginY + pt[1] * faceH;
+      let isUnderExisting = false;
+      for (let e = 0; e < existingBoardPos.length; e += 1) {
+        if (doBoardPositionsOverlap({ x: px, y: py }, existingBoardPos[e])) {
+          isUnderExisting = true;
+          break;
+        }
+      }
+      if (isUnderExisting) {
+        coveredPts.push(pt);
+      } else {
+        fallbackPts.push(pt);
+      }
+      if (coveredPts.length >= addBoard) break;
+    }
+
+    const chosenPts: Array<readonly [number, number]> = [];
+    for (let i = 0; i < coveredPts.length && chosenPts.length < addBoard; i += 1) {
+      chosenPts.push(coveredPts[i]);
+    }
+    for (let i = 0; i < fallbackPts.length && chosenPts.length < addBoard; i += 1) {
+      chosenPts.push(fallbackPts[i]);
+    }
+
+    const { slots: boardWaveSlots, nextId: afterBoardId, maxLayer } =
+      layoutBoardPointsAsSlots(chosenPts, stream.mirrorSign, nextId);
+    nextId = afterBoardId;
+    boardLayerShift = maxLayer + 1;
+
+    // 将场上已有主棋盘牌层高整体上移，使新生成的深层储备牌严格位于已有牌下方，永不遮挡已露出的牌
+    for (let i = 0; i < activeTiles.length; i += 1) {
+      const t = activeTiles[i];
+      if (t.zone === 'board') {
+        t.layer += boardLayerShift;
+      }
+      if (t.originZone === 'board') {
+        t.originLayer += boardLayerShift;
+      }
+    }
+    for (let i = 0; i < tray.length; i += 1) {
+      if (tray[i].originZone === 'board') {
+        tray[i].originLayer += boardLayerShift;
+      }
+    }
+
+    for (let i = 0; i < boardWaveSlots.length; i += 1) {
+      waveSlots.push(boardWaveSlots[i]);
+    }
+  }
+
+  if (addLeft > 0) {
+    for (let i = 0; i < activeTiles.length; i += 1) {
+      const t = activeTiles[i];
+      if (t.zone === 'leftStack') {
+        t.stackIndex += addLeft;
+        t.layer += addLeft;
+      }
+      if (t.originZone === 'leftStack') {
+        t.originStackIndex += addLeft;
+        t.originLayer += addLeft;
+      }
+    }
+    for (let i = 0; i < tray.length; i += 1) {
+      if (tray[i].originZone === 'leftStack') {
+        tray[i].originStackIndex += addLeft;
+        tray[i].originLayer += addLeft;
+      }
+    }
+    for (let i = 0; i < addLeft; i += 1) {
+      waveSlots.push({
+        id: nextId++,
+        gx: 0,
+        gy: 0,
+        layer: i,
+        zone: 'leftStack',
+        stackIndex: i,
+      });
+    }
+  }
+
+  if (addRight > 0) {
+    for (let i = 0; i < activeTiles.length; i += 1) {
+      const t = activeTiles[i];
+      if (t.zone === 'rightStack') {
+        t.stackIndex += addRight;
+        t.layer += addRight;
+      }
+      if (t.originZone === 'rightStack') {
+        t.originStackIndex += addRight;
+        t.originLayer += addRight;
+      }
+    }
+    for (let i = 0; i < tray.length; i += 1) {
+      if (tray[i].originZone === 'rightStack') {
+        tray[i].originStackIndex += addRight;
+        tray[i].originLayer += addRight;
+      }
+    }
+    for (let i = 0; i < addRight; i += 1) {
+      waveSlots.push({
+        id: nextId++,
+        gx: 0,
+        gy: 0,
+        layer: i,
+        zone: 'rightStack',
+        stackIndex: i,
+      });
+    }
+  }
+
+  const waveTriplets = Math.floor(waveSlots.length / 3);
+  const waveFruitCounts = drawBatchFruitCounts(
+    stream.remainingTripletsByFruit,
+    waveTriplets,
+    rand
+  );
+  const order = buildTopologicalClearOrder(waveSlots, rand);
+  const fruitBySlotId = assignFruitsAlongBoundedOrder(
+    order,
+    waveFruitCounts,
+    [],
+    [],
+    rand
+  );
+  const newTiles = instantiateTilesFromSlots(waveSlots, fruitBySlotId);
+
+  for (let i = 0; i < newTiles.length; i += 1) {
+    activeTiles.push(newTiles[i]);
+  }
+
+  stream.nextTileId = nextId;
+  stream.reserveBoardRemaining -= addBoard;
+  stream.reserveLeftRemaining -= addLeft;
+  stream.reserveRightRemaining -= addRight;
+  stream.waveIndex += 1;
+
+  recomputeTileOcclusion(activeTiles);
+  return newTiles.length;
+}
+
+export function generateSheepMatchLevel(
+  level: SheepMatchLevel,
+  seed: number,
+  level2CardCount = SHEEP_LEVEL2_DEFAULT_CARDS
+): SheepTile[] {
+  if (level === 2) {
+    return createSheepLevel2Stream(level2CardCount, seed).initialTiles;
+  }
+  const slots = buildLevel1Slots();
+  const fruitBySlotId = assignFruitsToSlots(
+    slots,
+    level,
+    seed ^ (level * 0x9e3779b9)
+  );
+  const tiles = instantiateTilesFromSlots(slots, fruitBySlotId);
   recomputeTileOcclusion(tiles);
   return tiles;
 }

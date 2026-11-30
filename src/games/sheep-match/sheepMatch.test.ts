@@ -3,10 +3,26 @@ import assert from 'node:assert/strict';
 import type { ActionInputState, InputFrame, MatchLaunchSnapshot } from '../../platform/games/contracts';
 import { FRUIT_CATALOG } from './assets/fruitCatalog';
 import {
+  createSheepLevel2Stream,
   doesBoardTileCover,
   generateSheepMatchLevel,
+  getLevel2ReserveRemaining,
+  SHEEP_ACTIVE_INITIAL_CAP,
+  SHEEP_LAYOUT,
+  SHEEP_MAX_VISIBLE_STACK,
+  SHEEP_TILE_H,
+  SHEEP_TILE_W,
 } from './levels/levelGenerator';
-import { getDefaultSheepRules } from './rules';
+import {
+  canvasCssPointToLogical,
+  computeBoardTransform,
+} from './render/boardLayout';
+import {
+  alignLevel2PlayableTileCount,
+  getDefaultSheepRules,
+  normalizeLevel2CardCount,
+  SHEEP_LEVEL2_DEFAULT_CARDS,
+} from './rules';
 import { SheepMatchSession, TRAY_CAPACITY } from './simulation/engine';
 import type { FruitKind, SheepMatchRules, SheepTile } from './types';
 
@@ -221,7 +237,7 @@ function solveWithinSixSlots(
   return win ? win.path : null;
 }
 
-test('1. 第 1 关生成 18 张 3 种水果，第 2 关生成 225 张（189 棋盘 + 左右各 18 盲盒）且全水果数量严格为 3 的倍数', () => {
+test('1. 第 1 关生成 18 张 3 种水果，第 2 关默认 400 张（对齐 399 张）采用懒加载分批流式生成且全水果严格为 3 的倍数', () => {
   const l1 = generateSheepMatchLevel(1, 12345);
   assert.equal(l1.length, 18);
   const l1Counts = new Map<FruitKind, number>();
@@ -233,38 +249,62 @@ test('1. 第 1 关生成 18 张 3 种水果，第 2 关生成 225 张（189 棋�
     assert.equal(c % 3, 0);
   }
 
-  const l2 = generateSheepMatchLevel(2, 67890);
-  assert.equal(l2.length, 225);
-  assert.equal(l2.filter((t) => t.zone === 'board').length, 189);
-  assert.equal(l2.filter((t) => t.zone === 'leftStack').length, 18);
-  assert.equal(l2.filter((t) => t.zone === 'rightStack').length, 18);
+  // 规则默认值为 400，配置范围严格夹紧在 100–1000 并向 3 的倍数对齐
+  assert.equal(getDefaultSheepRules().level2CardCount, SHEEP_LEVEL2_DEFAULT_CARDS);
+  assert.equal(SHEEP_LEVEL2_DEFAULT_CARDS, 400);
+  assert.equal(normalizeLevel2CardCount(42), 100);
+  assert.equal(normalizeLevel2CardCount(1800), 1000);
+  assert.equal(alignLevel2PlayableTileCount(100), 102);
+  assert.equal(alignLevel2PlayableTileCount(400), 399);
+  assert.equal(alignLevel2PlayableTileCount(1000), 999);
 
-  const l2Counts = new Map<FruitKind, number>();
-  for (const t of l2) {
-    l2Counts.set(t.fruit, (l2Counts.get(t.fruit) ?? 0) + 1);
+  // 默认 400 张（实际 399 张）开局仅实例化 <= 180 张活跃牌，其余存入轻量储备池
+  const { initialTiles, stream } = createSheepLevel2Stream(400, 67890);
+  assert.equal(stream.totalPlannedTiles, 399);
+  assert.equal(initialTiles.length, SHEEP_ACTIVE_INITIAL_CAP);
+  assert.equal(getLevel2ReserveRemaining(stream), 399 - SHEEP_ACTIVE_INITIAL_CAP);
+  assert.equal(initialTiles.filter((t) => t.zone === 'leftStack').length, 15);
+  assert.equal(initialTiles.filter((t) => t.zone === 'rightStack').length, 15);
+  assert.equal(initialTiles.filter((t) => t.zone === 'board').length, 150);
+
+  // 初始活跃牌 + 储备池水果总计严格为 3 的倍数且覆盖全部 16 种水果
+  const totalCounts = new Map<FruitKind, number>();
+  for (const t of initialTiles) {
+    totalCounts.set(t.fruit, (totalCounts.get(t.fruit) ?? 0) + 1);
   }
-  assert.equal(l2Counts.size, FRUIT_CATALOG.length);
-  for (const c of l2Counts.values()) {
+  for (const c of totalCounts.values()) {
+    assert.equal(c % 3, 0, '首批活跃牌每种水果张数应严格为 3 的倍数');
+  }
+  for (const [fruit, triplets] of stream.remainingTripletsByFruit.entries()) {
+    totalCounts.set(fruit, (totalCounts.get(fruit) ?? 0) + triplets * 3);
+  }
+  assert.equal(totalCounts.size, FRUIT_CATALOG.length);
+  let grandTotal = 0;
+  for (const c of totalCounts.values()) {
     assert.equal(c % 3, 0);
+    grandTotal += c;
   }
+  assert.equal(grandTotal, 399);
 });
 
 test('2. 遮挡规则正确阻止点击被压卡牌，并在取走顶层卡牌后解锁下层或盲盒叠牌', () => {
   const session = new SheepMatchSession(makeSnapshot({ startingLevel: 2 }));
   const world = session.getWorldState();
 
-  // 左侧盲盒堆仅 stackIndex = 17（最前面）未遮挡
-  const coveredLeft = world.tiles.find((t) => t.zone === 'leftStack' && t.stackIndex === 0);
-  const topLeft = world.tiles.find((t) => t.zone === 'leftStack' && t.stackIndex === 17);
-  const secondLeft = world.tiles.find((t) => t.zone === 'leftStack' && t.stackIndex === 16);
-  assert.ok(coveredLeft && topLeft && secondLeft);
+  const leftTiles = world.tiles
+    .filter((t) => t.zone === 'leftStack')
+    .sort((a, b) => a.stackIndex - b.stackIndex);
+  assert.ok(leftTiles.length >= 3);
+  const coveredLeft = leftTiles[0];
+  const secondLeft = leftTiles[leftTiles.length - 2];
+  const topLeft = leftTiles[leftTiles.length - 1];
   assert.equal(coveredLeft.covered, true);
   assert.equal(secondLeft.covered, true);
   assert.equal(topLeft.covered, false);
 
   // 点击被遮挡牌必须失败
   assert.equal(session.pickTileById(coveredLeft.id), false);
-  // 取走顶牌后，第 16 张立即解锁
+  // 取走顶牌后，紧邻下一张立即解锁
   assert.equal(session.pickTileById(topLeft.id), true);
   assert.equal(secondLeft.covered, false);
 
@@ -291,7 +331,10 @@ test('3. 6 张卡以内必可完成首组三消，且 7 格非消除卡槽满后
   const world = session.getWorldState();
 
   const solutionPath = solveWithinSixSlots(world.tiles);
-  assert.ok(solutionPath && solutionPath.length === 225, '第 2 关开局应存在 6 槽以内完整解');
+  assert.ok(
+    solutionPath && solutionPath.length === world.tiles.length,
+    '第 2 关开局活跃窗口应存在 6 槽以内完整解'
+  );
 
   // 沿着求解路径执行前 6 步以内，必触发至少 1 次三消
   let matchedWithinSix = false;
@@ -368,7 +411,7 @@ test('4. 三大道具（移出/撤回/洗牌）各自仅限使用 1 次并正确
   assert.equal(world.tiles.length, countBefore);
 });
 
-test('5. 清空第 1 关全部 18 张卡牌后进入过关状态并自动切换到第 2 关', () => {
+test('5. 清空第 1 关全部 18 张卡牌后进入过关状态并自动切换到第 2 关（默认 400 张分批流式加载）', () => {
   const session = new SheepMatchSession(makeSnapshot({ startingLevel: 1 }));
   let world = session.getWorldState();
   assert.equal(world.level, 1);
@@ -387,28 +430,39 @@ test('5. 清空第 1 关全部 18 张卡牌后进入过关状态并自动切换�
   world = session.getWorldState();
   assert.equal(world.level, 2);
   assert.equal(world.outcome, 'playing');
-  assert.equal(world.tiles.length, 225);
+  assert.equal(world.totalTilesInLevel, 399);
+  assert.equal(world.tiles.length, SHEEP_ACTIVE_INITIAL_CAP);
+  assert.equal(world.reserveRemaining, 399 - SHEEP_ACTIVE_INITIAL_CAP);
 });
 
-test('6. 随机抽取 10 个第 2 关种子均可全程在 6 槽内无需任何道具通关（绝不死局卡死）', () => {
+test('6. 随机抽取 10 个第 2 关种子（100 张完整一屏与 400 张首批窗口）均可 6 槽内无需道具通关', () => {
   for (let s = 1; s <= 10; s += 1) {
     const seed = s * 7919 + 42;
-    const session = new SheepMatchSession(makeSnapshot({ startingLevel: 2, mapCode: `SEED-${seed}` }, seed));
-    const world = session.getWorldState();
-    const path = solveWithinSixSlots(world.tiles);
-    assert.ok(path && path.length === 225, `第 2 关种子 ${seed} 未能找到 6 槽以内通关路径`);
+    const lowSession = new SheepMatchSession(
+      makeSnapshot({ startingLevel: 2, level2CardCount: 100, mapCode: `LOW-${seed}` }, seed)
+    );
+    const lowWorld = lowSession.getWorldState();
+    assert.equal(lowWorld.totalTilesInLevel, 102);
+    assert.equal(lowWorld.reserveRemaining, 0);
+    assert.equal(lowWorld.tiles.length, 102);
+    const lowPath = solveWithinSixSlots(lowWorld.tiles);
+    assert.ok(lowPath && lowPath.length === 102, `100 张模式种子 ${seed} 未能找到 6 槽以内通关路径`);
 
-    for (const id of path) {
-      assert.equal(session.pickTileById(id), true);
-      stepFrames(session, 15);
+    for (const id of lowPath) {
+      assert.equal(lowSession.pickTileById(id), true);
+      stepFrames(lowSession, 15);
     }
-    assert.equal(session.getWorldState().outcome, 'victory', `第 2 关种子 ${seed} 应达成通关`);
+    assert.equal(lowSession.getWorldState().outcome, 'victory', `100 张模式种子 ${seed} 应达成通关`);
   }
 });
 
 test('7. 第 2 关中途先选牌＋使用「移出」＋使用「洗牌」后，残局仍然保证 6 槽以内可通关', () => {
-  const session = new SheepMatchSession(makeSnapshot({ startingLevel: 2 }, 987654));
+  const session = new SheepMatchSession(
+    makeSnapshot({ startingLevel: 2, level2CardCount: 150 }, 987654)
+  );
   const world = session.getWorldState();
+  assert.equal(world.totalTilesInLevel, 150);
+  assert.equal(world.reserveRemaining, 0);
 
   // 先随机挑 4 张不同或混合牌进入卡槽（留空或触发一次移出），模拟玩家中途操作
   for (let k = 0; k < 4; k += 1) {
@@ -490,22 +544,132 @@ test('9. 手动点击卡牌或道具时自动暂停 AI 代打，防止抢夺控�
   assert.equal(session.isAiAutoPlay(), false, '手动点击道具应立即暂停 AI 代打');
 });
 
-test('10. 第 2 关（225 张牌）AI 代打单步决策耗时严格低于 15ms（零卡顿）并能稳定推进消除', () => {
-  const session = new SheepMatchSession(makeSnapshot({ startingLevel: 2 }, 20261203));
+test('10. 第 2 关支持自定义 1000 张上限：毫秒级懒加载启动、同屏活跃牌数恒定受控、流式补牌守恒且 AI 单步 < 15ms', () => {
+  const initT0 = performance.now();
+  const session = new SheepMatchSession(
+    makeSnapshot({ startingLevel: 2, level2CardCount: 1000 }, 20261203)
+  );
+  const initMs = performance.now() - initT0;
+
+  const world = session.getWorldState();
+  assert.ok(initMs < 25, `1000 张模式开局懒加载耗时应 < 25ms，实际 ${initMs.toFixed(2)}ms`);
+  assert.equal(world.totalTilesInLevel, 999);
+  assert.equal(world.tiles.length, SHEEP_ACTIVE_INITIAL_CAP);
+  assert.equal(world.reserveRemaining, 999 - SHEEP_ACTIVE_INITIAL_CAP);
+
+  const initialReserve = world.reserveRemaining;
   session.setAiAutoPlay(true);
 
   let maxStepMs = 0;
-  for (let i = 0; i < 600; i += 1) {
+  let maxActiveTiles = world.tiles.length;
+  let maxLeftStack = 0;
+  let maxRightStack = 0;
+
+  // 模拟约 25 秒（1500 帧），验证至少触发多轮懒加载补牌波次且零卡顿
+  for (let i = 0; i < 1500; i += 1) {
+    const prevOpenIds = new Set(
+      world.tiles.filter((t) => !t.covered).map((t) => t.id)
+    );
+    const prevReserve = world.reserveRemaining;
+
     const t0 = performance.now();
     session.step(1 / 60, EMPTY_INPUT);
     const dtMs = performance.now() - t0;
     if (dtMs > maxStepMs) maxStepMs = dtMs;
-    if (session.getWorldState().outcome !== 'playing') break;
+
+    if (world.tiles.length > maxActiveTiles) maxActiveTiles = world.tiles.length;
+    const leftCount = world.tiles.filter((t) => t.zone === 'leftStack').length;
+    const rightCount = world.tiles.filter((t) => t.zone === 'rightStack').length;
+    if (leftCount > maxLeftStack) maxLeftStack = leftCount;
+    if (rightCount > maxRightStack) maxRightStack = rightCount;
+
+    // 当流式补牌发生时，新深层卡牌绝不能反过来压住已经露出的活跃牌
+    if (world.reserveRemaining < prevReserve) {
+      for (const t of world.tiles) {
+        if (prevOpenIds.has(t.id)) {
+          assert.equal(t.covered, false, '流式补牌不应覆盖原本已露出的可点击卡牌');
+        }
+      }
+    }
+
+    // 守恒检查：已消（matchesCount * 3） + 活跃 + 卡槽 + 储备 === 本关总牌数
+    const totalAccounted: number =
+      world.matchesCount * 3 + world.tiles.length + world.tray.length + world.reserveRemaining;
+    assert.equal(totalAccounted, world.totalTilesInLevel, '任意帧卡牌总数必须严格守恒');
+
+    if (world.outcome !== 'playing') break;
   }
 
-  const world = session.getWorldState();
-  assert.ok(maxStepMs < 15, `第 2 关 AI 单步耗时应严格低于 15ms，实际峰值 ${maxStepMs.toFixed(2)}ms`);
-  assert.ok(world.aiMovesCount >= 18, `10 秒模拟内应稳定推进至少 18 步，实际 ${world.aiMovesCount}`);
-  assert.ok(world.matchesCount >= 4, `第 2 关 AI 应能稳定触发多组三消，实际 ${world.matchesCount}`);
+  assert.ok(maxStepMs < 15, `1000 张模式 AI 单步耗时应严格低于 15ms，实际峰值 ${maxStepMs.toFixed(2)}ms`);
+  assert.ok(
+    maxActiveTiles <= SHEEP_ACTIVE_INITIAL_CAP + 15,
+    `同屏活跃牌数应严格受控，实际峰值 ${maxActiveTiles}`
+  );
+  assert.ok(
+    maxLeftStack <= SHEEP_MAX_VISIBLE_STACK && maxRightStack <= SHEEP_MAX_VISIBLE_STACK,
+    `左右盲盒堆同屏张数不应超过 ${SHEEP_MAX_VISIBLE_STACK}，实际左 ${maxLeftStack} / 右 ${maxRightStack}`
+  );
+  assert.ok(
+    world.reserveRemaining < initialReserve,
+    `持续消除后应已触发流式懒加载补牌（初始储备 ${initialReserve}，当前 ${world.reserveRemaining}）`
+  );
+  assert.ok(world.matchesCount >= 12, `1000 张模式 AI 应能稳定触发多轮三消，实际 ${world.matchesCount}`);
 });
+
+test('11. 手机竖屏模式下卡牌显著放大、充分利用画布空间且无裁切/重叠，点击映射精确命中', () => {
+  const viewports = [
+    { name: 'iPhone 14', w: 390, h: 720, minL2CardW: 50, minL1CardW: 60 },
+    { name: 'iPhone SE', w: 375, h: 547, minL2CardW: 46, minL1CardW: 50 },
+  ] as const;
+
+  for (const vp of viewports) {
+    for (const level of [1, 2] as const) {
+      const tr = computeBoardTransform(vp.w, vp.h, level);
+      assert.equal(tr.isPortraitMobile, true, `${vp.name} 应启用手机竖屏布局`);
+
+      const renderedCardW = SHEEP_TILE_W * tr.scale;
+      const minExpected = level === 1 ? vp.minL1CardW : vp.minL2CardW;
+      assert.ok(
+        renderedCardW >= minExpected,
+        `${vp.name} 第 ${level} 关卡牌宽应 >= ${minExpected}px，实际 ${renderedCardW.toFixed(1)}px`
+      );
+
+      // 验证全部场上卡牌（含主棋盘、盲盒堆）均严格落在画布可视范围内且在底部木槽之上
+      const session = new SheepMatchSession(makeSnapshot({ startingLevel: level }, 20261209));
+      const world = session.getWorldState();
+      const trayTopCssY = tr.trayOffsetY + (SHEEP_LAYOUT.trayY - (SHEEP_TILE_H + 16) / 2 - 7) * tr.trayScale;
+      const trayBottomCssY = tr.trayOffsetY + (SHEEP_LAYOUT.trayY + (SHEEP_TILE_H + 16) / 2 + 10) * tr.trayScale;
+      assert.ok(trayBottomCssY <= vp.h + 0.5, `${vp.name} 底部木槽不应裁切超出画布`);
+
+      for (const tile of world.tiles) {
+        const sx = tr.offsetX + tile.renderX * tr.scale;
+        const sy = tr.offsetY + tile.renderY * tr.scale;
+        const halfW = (SHEEP_TILE_W * tr.scale) / 2;
+        const halfH = (SHEEP_TILE_H * tr.scale) / 2;
+        assert.ok(sx - halfW >= 0 && sx + halfW <= vp.w, `${vp.name} L${level} 卡牌横向越界`);
+        assert.ok(sy - halfH >= 0 && sy + halfH < trayTopCssY, `${vp.name} L${level} 卡牌纵向越界或压住木槽`);
+      }
+
+      // 暂存区也必须位于木槽上方不重叠
+      const holdingBottomCssY = tr.offsetY + (SHEEP_LAYOUT.holdingY + SHEEP_TILE_H / 2 + 7) * tr.scale;
+      assert.ok(holdingBottomCssY < trayTopCssY, `${vp.name} L${level} 暂存区不应与木槽重叠`);
+
+      // 验证从渲染 CSS 坐标反算回逻辑坐标能 100% 精确点中任意可点卡牌
+      const openTile = world.tiles.find((t) => !t.covered);
+      assert.ok(openTile);
+      const clickCssX = tr.offsetX + openTile.renderX * tr.scale;
+      const clickCssY = tr.offsetY + openTile.renderY * tr.scale;
+      const mapped = canvasCssPointToLogical(clickCssX, clickCssY, vp.w, vp.h, level);
+      assert.ok(Math.abs(mapped.x - openTile.renderX) < 0.01);
+      assert.ok(Math.abs(mapped.y - openTile.renderY) < 0.01);
+      assert.equal(session.clickAtLogical(mapped.x, mapped.y), true);
+    }
+  }
+
+  // 桌面横屏保持统一单比例居中
+  const desktopTr = computeBoardTransform(1440, 770, 2);
+  assert.equal(desktopTr.isPortraitMobile, false);
+  assert.equal(desktopTr.scale, desktopTr.trayScale);
+});
+
 

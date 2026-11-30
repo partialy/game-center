@@ -9,46 +9,22 @@ import {
   SHEEP_LAYOUT,
   SHEEP_LOGICAL_H,
   SHEEP_LOGICAL_W,
+  SHEEP_STACK_INSET_X,
+  SHEEP_STACK_STEP_X,
   SHEEP_TILE_H,
   SHEEP_TILE_W,
 } from '../levels/levelGenerator';
 import { computeTraySlotCenter, TRAY_CAPACITY } from '../simulation/engine';
 import type { FruitKind, SheepMatchWorld, SheepTile } from '../types';
+import {
+  type BoardTransform,
+  canvasCssPointToLogical,
+  computeBoardTransform,
+  TRAY_INNER_H,
+  TRAY_INNER_W,
+} from './boardLayout';
 
-export interface BoardTransform {
-  scale: number;
-  offsetX: number;
-  offsetY: number;
-  cssWidth: number;
-  cssHeight: number;
-}
-
-export function computeBoardTransform(
-  cssWidth: number,
-  cssHeight: number
-): BoardTransform {
-  const padX = 12;
-  const padY = 8;
-  const availW = Math.max(120, cssWidth - padX * 2);
-  const availH = Math.max(160, cssHeight - padY * 2);
-  const scale = Math.min(availW / SHEEP_LOGICAL_W, availH / SHEEP_LOGICAL_H);
-  const offsetX = (cssWidth - SHEEP_LOGICAL_W * scale) / 2;
-  const offsetY = (cssHeight - SHEEP_LOGICAL_H * scale) / 2;
-  return { scale, offsetX, offsetY, cssWidth, cssHeight };
-}
-
-export function canvasCssPointToLogical(
-  cssX: number,
-  cssY: number,
-  cssWidth: number,
-  cssHeight: number
-): { x: number; y: number } {
-  const tr = computeBoardTransform(cssWidth, cssHeight);
-  return {
-    x: (cssX - tr.offsetX) / tr.scale,
-    y: (cssY - tr.offsetY) / tr.scale,
-  };
-}
+export { type BoardTransform, canvasCssPointToLogical, computeBoardTransform };
 
 function drawRoundedRectPath(
   ctx: CanvasRenderingContext2D,
@@ -85,7 +61,7 @@ const GRASS_TUFTS = [
   { rx: 0.66, ry: 0.11, type: 1 },
 ];
 
-const CARD_SPRITE_SCALE = 1.5;
+const CARD_SPRITE_SCALE = 2;
 const CARD_SPRITE_PAD = 4;
 const CARD_CELL_LOGICAL_W = SHEEP_TILE_W + CARD_SPRITE_PAD * 2;
 const CARD_CELL_LOGICAL_H = SHEEP_TILE_H + CARD_SPRITE_PAD * 2 + 2;
@@ -149,10 +125,10 @@ export class SheepMatchRenderer implements GameRenderer<SheepMatchWorld> {
         tx = boardCenterX + t.gx * tileW;
         ty = boardOriginY + t.gy * faceH;
       } else if (t.zone === 'leftStack') {
-        tx = 52 + t.stackIndex * 5.2;
+        tx = SHEEP_STACK_INSET_X + t.stackIndex * SHEEP_STACK_STEP_X;
         ty = stackY;
       } else if (t.zone === 'rightStack') {
-        tx = SHEEP_LOGICAL_W - 52 - t.stackIndex * 5.2;
+        tx = SHEEP_LOGICAL_W - SHEEP_STACK_INSET_X - t.stackIndex * SHEEP_STACK_STEP_X;
         ty = stackY;
       } else {
         tx = holdingStartX + t.stackIndex * (tileW + 8);
@@ -411,23 +387,29 @@ export class SheepMatchRenderer implements GameRenderer<SheepMatchWorld> {
 
     this.drawGrassTufts(ctx);
 
-    // 2. 居中等比映射至逻辑棋盘空间
-    const tr = computeBoardTransform(this.cssWidth, this.cssHeight);
+    // 2. 响应式映射到棋盘空间与底部卡槽空间
+    const tr = computeBoardTransform(this.cssWidth, this.cssHeight, world.level);
     const shakeX =
       world.shakeTimer > 0
         ? Math.sin(world.shakeTimer * 52) * 5 * (world.shakeTimer / 0.45)
         : 0;
 
+    // 3. 底部 7 格木栅栏卡槽背板（卡槽空间）
+    ctx.save();
+    ctx.translate(tr.trayOffsetX + shakeX, tr.trayOffsetY);
+    ctx.scale(tr.trayScale, tr.trayScale);
+    this.drawWoodenTrayBack(ctx);
+    ctx.restore();
+
+    // 4. 上方主棋盘 / 左右盲盒堆 / 暂存区（棋盘空间）
+    ctx.save();
     ctx.translate(tr.offsetX + shakeX, tr.offsetY);
     ctx.scale(tr.scale, tr.scale);
 
-    // 3. 暂存区（仅当有移出卡牌时显示整洁木托框，零数组分配）
+    // 暂存区（仅当有移出卡牌时显示整洁木托框，零数组分配）
     if (world.tiles.some((t) => t.zone === 'holding')) {
       this.drawHoldingShelf(ctx);
     }
-
-    // 4. 底部 7 格木栅栏卡槽（先画背板，再画卡牌，最后画前栏木桩）
-    this.drawWoodenTrayBack(ctx);
 
     // 5. 按缓存排序绘制场上所有卡牌（静止棋盘整体合批为单次 drawImage，225 张牌 60FPS 零压力）
     if (
@@ -451,8 +433,9 @@ export class SheepMatchRenderer implements GameRenderer<SheepMatchWorld> {
       tilesSettled;
 
     if (useStaticLayer) {
-      // 对齐精灵图集 1.5x 档位（或标准屏 1x），减少缩放采样开销
-      const layerScale = tr.scale * this.dpr >= 1.25 ? 1.5 : 1;
+      // 按实际屏幕像素密度分档选择 1x / 1.5x / 2x，确保手机放大后卡牌依然锐利
+      const effectiveScale = tr.scale * this.dpr;
+      const layerScale = effectiveScale >= 1.65 ? 2 : effectiveScale >= 1.15 ? 1.5 : 1;
       const layerCanvas = this.ensureBoardLayer(sortedTiles, world, layerScale);
       if (layerCanvas) {
         ctx.drawImage(layerCanvas, 0, 0, SHEEP_LOGICAL_W, SHEEP_LOGICAL_H);
@@ -506,25 +489,52 @@ export class SheepMatchRenderer implements GameRenderer<SheepMatchWorld> {
       }
     }
 
-    // 6. 绘制飞入与停留在木槽内的卡牌
-    for (const slot of world.tray) {
-      let scale = 1;
+    ctx.restore();
+
+    // 6. 绘制飞入与停留在木槽内的卡牌（飞行阶段在屏幕空间平滑衔接棋盘缩放与卡槽缩放）
+    for (let i = 0; i < world.tray.length; i += 1) {
+      const slot = world.tray[i];
+      let matchScale = 1;
       let alpha = 1;
       if (slot.matching) {
         const t = Math.max(0, 1 - slot.matchTimer / 0.16);
-        scale = 1 + Math.sin(t * Math.PI) * 0.16;
+        matchScale = 1 + Math.sin(t * Math.PI) * 0.16;
         alpha = 1 - t * 0.25;
       }
+
+      let screenX: number;
+      let screenY: number;
+      let cardScale: number;
+      if (slot.animProgress < 1 && tr.isPortraitMobile) {
+        const ease = 1 - Math.pow(1 - slot.animProgress, 3);
+        const target = computeTraySlotCenter(i);
+        const startSx = tr.offsetX + slot.startX * tr.scale;
+        const startSy = tr.offsetY + slot.startY * tr.scale;
+        const targetSx = tr.trayOffsetX + target.x * tr.trayScale;
+        const targetSy = tr.trayOffsetY + target.y * tr.trayScale;
+        screenX = startSx + (targetSx - startSx) * ease;
+        screenY = startSy + (targetSy - startSy) * ease;
+        cardScale = tr.scale + (tr.trayScale - tr.scale) * ease;
+      } else {
+        screenX = tr.trayOffsetX + slot.renderX * tr.trayScale;
+        screenY = tr.trayOffsetY + slot.renderY * tr.trayScale;
+        cardScale = tr.trayScale;
+      }
+
       ctx.save();
       ctx.globalAlpha = alpha;
-      this.drawCard(ctx, slot.renderX, slot.renderY, slot.fruit, false, false, scale);
+      ctx.translate(screenX + shakeX, screenY);
+      ctx.scale(cardScale, cardScale);
+      this.drawCard(ctx, 0, 0, slot.fruit, false, false, matchScale);
       ctx.restore();
     }
 
-    // 7. 木栅栏前方木桩护栏（与截图一致，卡槽底部木桩遮挡微叠）
+    // 7. 木栅栏前方木桩护栏与消除爆裂粒子（卡槽空间）
+    ctx.save();
+    ctx.translate(tr.trayOffsetX + shakeX, tr.trayOffsetY);
+    ctx.scale(tr.trayScale, tr.trayScale);
     this.drawWoodenTrayFrontFence(ctx);
 
-    // 8. 消除爆裂粒子
     for (const p of world.particles) {
       const alpha = Math.max(0, p.life / p.maxLife);
       ctx.save();
@@ -536,6 +546,7 @@ export class SheepMatchRenderer implements GameRenderer<SheepMatchWorld> {
       ctx.restore();
     }
 
+    ctx.restore();
     ctx.restore();
   }
 
@@ -782,9 +793,8 @@ export class SheepMatchRenderer implements GameRenderer<SheepMatchWorld> {
 
   private drawWoodenTrayBack(ctx: CanvasRenderingContext2D): void {
     const slotW = SHEEP_TILE_W;
-    const gap = 6;
-    const innerW = TRAY_CAPACITY * slotW + (TRAY_CAPACITY - 1) * gap + 18;
-    const innerH = SHEEP_TILE_H + 16;
+    const innerW = TRAY_INNER_W;
+    const innerH = TRAY_INNER_H;
     const x = SHEEP_LAYOUT.boardCenterX - innerW / 2;
     const y = SHEEP_LAYOUT.trayY - innerH / 2;
 
@@ -797,7 +807,7 @@ export class SheepMatchRenderer implements GameRenderer<SheepMatchWorld> {
 
     // 外圈木框
     ctx.fillStyle = '#AC7037';
-    drawRoundedRectPath(ctx, x - 8, y - 8, innerW + 16, innerH + 16, 12);
+    drawRoundedRectPath(ctx, x - 7, y - 7, innerW + 14, innerH + 14, 12);
     ctx.fill();
     ctx.strokeStyle = '#3B210E';
     ctx.lineWidth = 2.6;
@@ -831,19 +841,17 @@ export class SheepMatchRenderer implements GameRenderer<SheepMatchWorld> {
   }
 
   private drawWoodenTrayFrontFence(ctx: CanvasRenderingContext2D): void {
-    const slotW = SHEEP_TILE_W;
-    const gap = 6;
-    const innerW = TRAY_CAPACITY * slotW + (TRAY_CAPACITY - 1) * gap + 18;
-    const innerH = SHEEP_TILE_H + 16;
+    const innerW = TRAY_INNER_W;
+    const innerH = TRAY_INNER_H;
     const x = SHEEP_LAYOUT.boardCenterX - innerW / 2;
     const y = SHEEP_LAYOUT.trayY - innerH / 2;
-    const fenceBottomY = y + innerH + 10;
+    const fenceBottomY = y + innerH + 9;
 
     ctx.save();
 
     // 底部横栏
     ctx.fillStyle = '#B87A3E';
-    drawRoundedRectPath(ctx, x - 12, fenceBottomY - 12, innerW + 24, 11, 4);
+    drawRoundedRectPath(ctx, x - 10, fenceBottomY - 11, innerW + 20, 10, 4);
     ctx.fill();
     ctx.strokeStyle = '#3B210E';
     ctx.lineWidth = 2.2;
@@ -854,16 +862,16 @@ export class SheepMatchRenderer implements GameRenderer<SheepMatchWorld> {
     for (let i = 0; i < postCount; i += 1) {
       const px =
         i === 0
-          ? x - 13
+          ? x - 11
           : i === postCount - 1
-          ? x + innerW + 1
-          : x + (innerW / (postCount - 1)) * i - 6;
+          ? x + innerW
+          : x + (innerW / (postCount - 1)) * i - 5.5;
       const isCorner = i === 0 || i === postCount - 1;
-      const postH = isCorner ? innerH + 28 : 26;
-      const postY = isCorner ? y - 16 : fenceBottomY - 22;
+      const postH = isCorner ? innerH + 25 : 24;
+      const postY = isCorner ? y - 14 : fenceBottomY - 20;
 
       ctx.fillStyle = '#BD7E42';
-      drawRoundedRectPath(ctx, px, postY, 12, postH, 5);
+      drawRoundedRectPath(ctx, px, postY, 11, postH, 5);
       ctx.fill();
       ctx.strokeStyle = '#3B210E';
       ctx.lineWidth = 2.2;
@@ -872,7 +880,7 @@ export class SheepMatchRenderer implements GameRenderer<SheepMatchWorld> {
       // 木柱顶帽高光
       ctx.fillStyle = '#DDA061';
       ctx.beginPath();
-      ctx.arc(px + 6, postY + 5, 3, 0, Math.PI * 2);
+      ctx.arc(px + 5.5, postY + 5, 2.8, 0, Math.PI * 2);
       ctx.fill();
     }
 

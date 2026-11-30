@@ -31,6 +31,13 @@ import {
   validatePlayerName,
 } from '../input/bindings';
 import { useMobileViewport } from '../mobile/MobileViewportContext';
+import {
+  alignLevel2PlayableTileCount,
+  normalizeLevel2CardCount,
+  SHEEP_LEVEL2_DEFAULT_CARDS,
+  SHEEP_LEVEL2_MAX_CARDS,
+  SHEEP_LEVEL2_MIN_CARDS,
+} from '../../games/sheep-match/rules';
 import { RulePresetsPanel, RulesForm } from '../settings/RulesForm';
 import { ArenaRosterPanel, validateArenaSeats } from './ArenaRosterPanel';
 import { LobbyShowcaseCanvas } from './LobbyShowcaseCanvas';
@@ -429,6 +436,10 @@ export function GameHubView<TRules extends Record<string, unknown>>({
     const currentInitialSlots = Number(rules.initialBufferSlots ?? 2);
     const currentMaxSlots = Number(rules.maxBufferSlots ?? 10);
     const currentStartLevel = Number(rules.startingLevel ?? 1);
+    const currentLevel2Cards = normalizeLevel2CardCount(
+      rules.level2CardCount ?? SHEEP_LEVEL2_DEFAULT_CARDS
+    );
+    const alignedLevel2Cards = alignLevel2PlayableTileCount(currentLevel2Cards);
 
     return (
       <div
@@ -590,32 +601,129 @@ export function GameHubView<TRules extends Record<string, unknown>>({
             )}
 
             {isSheepMatch && (
-              <section className="rounded-2xl bg-[#161B26] border border-white/8 p-4 space-y-2.5">
-                <div className="text-xs font-bold text-[#94A0B8]">开局关卡选择</div>
-                <div className="grid grid-cols-2 gap-2.5">
-                  {[
-                    { level: 1, title: '第 1 关热身', sub: '18 张入门 -> 第 2 关' },
-                    { level: 2, title: '直通地狱第 2 关', sub: '225 张极限叠牌' },
-                  ].map((opt) => {
-                    const active = currentStartLevel === opt.level;
-                    return (
-                      <button
-                        key={opt.level}
-                        type="button"
-                        onClick={() =>
-                          onChangeRules({ ...rules, startingLevel: opt.level } as TRules)
-                        }
-                        className={`min-h-[54px] px-3 py-2 rounded-xl border text-left transition-colors cursor-pointer ${
-                          active
-                            ? 'bg-[#F5A524]/15 border-[#F5A524] text-white'
-                            : 'bg-white/4 border-white/10 text-[#CBD5E1] hover:bg-white/8'
-                        }`}
-                      >
-                        <div className="text-sm font-extrabold">{opt.title}</div>
-                        <div className="text-[11px] text-[#94A0B8] mt-0.5">{opt.sub}</div>
-                      </button>
-                    );
-                  })}
+              <section className="rounded-2xl bg-[#161B26] border border-white/8 p-4 space-y-3.5">
+                <div className="space-y-2">
+                  <div className="text-xs font-bold text-[#94A0B8]">开局关卡选择</div>
+                  <div className="grid grid-cols-2 gap-2.5">
+                    {[
+                      { level: 1, title: '第 1 关热身', sub: '18 张入门 -> 第 2 关' },
+                      {
+                        level: 2,
+                        title: '直通地狱第 2 关',
+                        sub: `${alignedLevel2Cards} 张流式叠牌`,
+                      },
+                    ].map((opt) => {
+                      const active = currentStartLevel === opt.level;
+                      return (
+                        <button
+                          key={opt.level}
+                          type="button"
+                          onClick={() =>
+                            onChangeRules({ ...rules, startingLevel: opt.level } as TRules)
+                          }
+                          className={`min-h-[54px] px-3 py-2 rounded-xl border text-left transition-colors cursor-pointer ${
+                            active
+                              ? 'bg-[#F5A524]/15 border-[#F5A524] text-white'
+                              : 'bg-white/4 border-white/10 text-[#CBD5E1] hover:bg-white/8'
+                          }`}
+                        >
+                          <div className="text-sm font-extrabold">{opt.title}</div>
+                          <div className="text-[11px] text-[#94A0B8] mt-0.5">{opt.sub}</div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* 第 2 关自定义卡牌总数（100–1000，默认 400，分批流式生成防卡顿） */}
+                <div className="pt-3 border-t border-white/8 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-[#94A0B8]">
+                      第 2 关卡牌数量（{SHEEP_LEVEL2_MIN_CARDS}–{SHEEP_LEVEL2_MAX_CARDS}）
+                    </span>
+                    <span
+                      data-testid="sheep-l2-count-display"
+                      className="font-mono-num text-xs font-extrabold text-[#F5A524]"
+                    >
+                      {currentLevel2Cards} 张
+                      {alignedLevel2Cards !== currentLevel2Cards
+                        ? `（实际 ${alignedLevel2Cards} 张）`
+                        : ''}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      aria-label="减少第 2 关卡牌数量"
+                      disabled={currentLevel2Cards <= SHEEP_LEVEL2_MIN_CARDS}
+                      onClick={() =>
+                        onChangeRules({
+                          ...rules,
+                          level2CardCount: normalizeLevel2CardCount(currentLevel2Cards - 30),
+                        } as TRules)
+                      }
+                      className="w-8 h-8 rounded-lg bg-white/8 hover:bg-white/15 disabled:opacity-30 font-bold text-white shrink-0 cursor-pointer"
+                    >
+                      -
+                    </button>
+                    <input
+                      type="range"
+                      aria-label="第 2 关卡牌数量滑块"
+                      data-testid="sheep-l2-count-slider"
+                      min={SHEEP_LEVEL2_MIN_CARDS}
+                      max={SHEEP_LEVEL2_MAX_CARDS}
+                      step={1}
+                      value={currentLevel2Cards}
+                      onChange={(e) =>
+                        onChangeRules({
+                          ...rules,
+                          level2CardCount: normalizeLevel2CardCount(Number(e.target.value)),
+                        } as TRules)
+                      }
+                      className="flex-1 accent-[#F5A524] cursor-pointer"
+                    />
+                    <button
+                      type="button"
+                      aria-label="增加第 2 关卡牌数量"
+                      disabled={currentLevel2Cards >= SHEEP_LEVEL2_MAX_CARDS}
+                      onClick={() =>
+                        onChangeRules({
+                          ...rules,
+                          level2CardCount: normalizeLevel2CardCount(currentLevel2Cards + 30),
+                        } as TRules)
+                      }
+                      className="w-8 h-8 rounded-lg bg-white/8 hover:bg-white/15 disabled:opacity-30 font-bold text-white shrink-0 cursor-pointer"
+                    >
+                      +
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-4 gap-1.5">
+                    {[150, 400, 700, 1000].map((preset) => {
+                      const active = currentLevel2Cards === preset;
+                      return (
+                        <button
+                          key={preset}
+                          type="button"
+                          data-testid={`sheep-l2-preset-${preset}`}
+                          onClick={() =>
+                            onChangeRules({
+                              ...rules,
+                              level2CardCount: preset,
+                            } as TRules)
+                          }
+                          className={`py-1.5 rounded-lg border text-xs font-mono-num font-bold transition-colors cursor-pointer ${
+                            active
+                              ? 'bg-[#F5A524]/20 border-[#F5A524] text-[#FDE68A]'
+                              : 'bg-white/4 border-white/10 text-[#CBD5E1] hover:bg-white/8'
+                          }`}
+                        >
+                          {preset}张
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
               </section>
             )}

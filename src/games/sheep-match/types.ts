@@ -23,6 +23,8 @@ export type SheepMatchToolKind = 'remove' | 'undo' | 'shuffle';
 
 export interface SheepMatchRules {
   startingLevel: SheepMatchLevel;
+  /** 第二关目标卡牌数量（100–1000，默认 400；运行时自动对齐至 3 的倍数） */
+  level2CardCount: number;
   mapCode: string;
   enableLevel1: boolean;
 }
@@ -97,6 +99,10 @@ export interface SheepMatchWorld {
   seed: number;
   mapCode: string;
   totalTilesInLevel: number;
+  /** 尚未实例化到场上的储备牌数（第 2 关分批流式生成，避免一次性构造数百张牌导致卡顿） */
+  reserveRemaining: number;
+  /** 第 2 关实际总牌数（已对齐为 3 的倍数，供第 1 关过关横幅与 HUD 展示） */
+  level2PlannedTiles: number;
   clearedCount: number;
   matchesCount: number;
   elapsedSeconds: number;

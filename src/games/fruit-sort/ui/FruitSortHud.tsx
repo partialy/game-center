@@ -321,61 +321,74 @@ export function FruitSortOutcomeOverlay({
   const curSlots = world.buffers.length;
   const maxSlots = world.maxBufferSlots;
 
+  const accentColor = isVictory ? '#22C55E' : '#F59E0B';
+
   return (
     <div
       role="dialog"
       aria-modal="true"
       data-testid="fruit-sort-outcome-modal"
-      className="absolute inset-0 z-30 bg-black/50 flex items-center justify-center p-4"
+      className="game-settings-shell absolute inset-0 z-30 flex items-center justify-center p-4 select-none"
+      style={{
+        backgroundColor: 'rgba(8, 12, 22, 0.90)',
+        backgroundImage: `radial-gradient(ellipse 62% 46% at 50% 22%, color-mix(in srgb, ${accentColor} 20%, transparent), transparent 68%)`,
+      }}
     >
-      <div className="w-full max-w-sm rounded-2xl bg-white border-2 border-slate-300 shadow-2xl p-6 text-center space-y-4 text-slate-900">
+      <div className="w-full max-w-[440px] space-y-6">
         <div
-          className={`inline-flex items-center justify-center w-14 h-14 rounded-2xl border-2 mx-auto ${
-            isVictory
-              ? 'bg-amber-300 border-amber-500 text-amber-950'
-              : 'bg-rose-100 border-rose-300 text-rose-700'
-          }`}
+          className="py-4 px-5 rounded-[4px] border-y border-white/14 flex items-center gap-4"
+          style={{
+            backgroundImage: `linear-gradient(90deg, color-mix(in srgb, ${accentColor} 20%, transparent) 0%, rgba(16, 24, 40, 0.5) 65%, transparent 100%)`,
+          }}
         >
-          {isVictory ? (
-            <Trophy className="w-7 h-7" aria-hidden="true" />
-          ) : (
-            <AlertTriangle className="w-7 h-7" aria-hidden="true" />
-          )}
+          <div
+            className="w-12 h-12 rounded-[4px] flex items-center justify-center shrink-0 border border-white/18"
+            style={{ backgroundColor: `color-mix(in srgb, ${accentColor} 20%, #0D1526)` }}
+          >
+            {isVictory ? (
+              <Trophy className="w-6 h-6 text-emerald-300" aria-hidden="true" />
+            ) : (
+              <AlertTriangle className="w-6 h-6 text-amber-300" aria-hidden="true" />
+            )}
+          </div>
+
+          <div className="min-w-0">
+            <div className="text-[11px] font-semibold tracking-wider" style={{ color: accentColor }}>
+              水果排对 · 对局结算
+            </div>
+            <h2 className="font-display text-xl sm:text-2xl font-extrabold text-white mt-0.5">
+              {isVictory
+                ? '恭喜通关【水果排对】'
+                : canUnlockExtraSlot
+                ? '死局，可额外开放卡槽'
+                : '死局，已达最大卡槽上限'}
+            </h2>
+            <p className="text-xs text-[#95A7C4] mt-0.5 leading-relaxed">
+              {isVictory
+                ? '90 张水果卡牌已全部归类满 9 列，暂存卡槽清零'
+                : canUnlockExtraSlot
+                ? `当前 ${curSlots} 个卡槽暂无可推进组合（已归位 ${world.completedColumns} / ${FRUIT_SORT_FRUIT_TYPES} 列），可额外开放 1 个暂存卡槽继续解局（上限 ${maxSlots} 个）`
+                : `已开放全部 ${maxSlots} 个暂存卡槽（已归位 ${world.completedColumns} / ${FRUIT_SORT_FRUIT_TYPES} 列），可撤回上一步继续推理或重新开始`}
+            </p>
+          </div>
         </div>
 
-        <div className="space-y-1.5">
-          <h2 className="font-display text-xl sm:text-2xl font-extrabold">
-            {isVictory
-              ? '恭喜通关【水果排对】！'
-              : canUnlockExtraSlot
-              ? '死局，请额外开放一个卡槽'
-              : '死局，已达最大卡槽上限'}
-          </h2>
-          <p className="text-xs font-medium text-slate-600 leading-relaxed">
-            {isVictory
-              ? '90 张水果卡牌已全部归类满 9 列，暂存卡槽清零！'
-              : canUnlockExtraSlot
-              ? `当前 ${curSlots} 个卡槽暂无可推进组合（已归位 ${world.completedColumns} / ${FRUIT_SORT_FRUIT_TYPES} 列），可额外开放 1 个暂存卡槽继续解局（上限 ${maxSlots} 个）。`
-              : `已开放全部 ${maxSlots} 个暂存卡槽（已归位 ${world.completedColumns} / ${FRUIT_SORT_FRUIT_TYPES} 列），可撤回上一步继续推理或重新开始。`}
-          </p>
-        </div>
-
-        <div className="grid grid-cols-3 gap-2 py-2.5 px-3 rounded-xl bg-slate-100 border border-slate-200 text-center">
-          <div>
-            <div className="text-[10px] font-semibold text-slate-500">已归位</div>
-            <div className="font-mono-num text-base font-extrabold">
+        <div className="grid grid-cols-3 gap-5 px-2">
+          <div className="pb-2.5 border-b border-white/[0.1]">
+            <div className="text-xs text-[#8396B5]">已归位</div>
+            <div className="font-mono-num text-xl font-extrabold text-white mt-0.5">
               {world.completedColumns} / {FRUIT_SORT_FRUIT_TYPES}
             </div>
           </div>
-          <div>
-            <div className="text-[10px] font-semibold text-slate-500">卡槽</div>
-            <div className="font-mono-num text-base font-extrabold">
+          <div className="pb-2.5 border-b border-white/[0.1]">
+            <div className="text-xs text-[#8396B5]">暂存卡槽</div>
+            <div className="font-mono-num text-xl font-extrabold text-white mt-0.5">
               {curSlots} / {maxSlots}
             </div>
           </div>
-          <div>
-            <div className="text-[10px] font-semibold text-slate-500">步数 / 用时</div>
-            <div className="font-mono-num text-base font-extrabold">
+          <div className="pb-2.5 border-b border-white/[0.1]">
+            <div className="text-xs text-[#8396B5]">步数 / 用时</div>
+            <div className="font-mono-num text-xl font-extrabold text-white mt-0.5">
               {world.movesCount} · {Math.floor(world.elapsedSeconds)}s
             </div>
           </div>
@@ -387,7 +400,7 @@ export function FruitSortOutcomeOverlay({
               type="button"
               onClick={onUnlockExtraSlot}
               data-testid="fruit-sort-modal-unlock-slot-btn"
-              className="w-full py-3 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 border-2 border-amber-700 font-extrabold text-sm cursor-pointer flex items-center justify-center gap-2 shadow-[0_2px_0_#B45309]"
+              className="w-full min-h-[46px] rounded-[4px] bg-amber-500 hover:bg-amber-400 text-[#0B0F19] font-display font-bold text-sm cursor-pointer flex items-center justify-center gap-2 transition-colors"
             >
               <PlusSquare className="w-4 h-4" aria-hidden="true" />
               <span>
@@ -399,7 +412,7 @@ export function FruitSortOutcomeOverlay({
               type="button"
               onClick={onUndoLast}
               data-testid="fruit-sort-modal-undo-btn"
-              className="w-full py-3 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-bold text-sm cursor-pointer"
+              className="w-full min-h-[46px] rounded-[4px] bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-foreground)] font-display font-bold text-sm cursor-pointer transition-colors"
             >
               撤回上一步继续挑战
             </button>
@@ -408,7 +421,8 @@ export function FruitSortOutcomeOverlay({
               type="button"
               onClick={onStartFreshDeal}
               data-testid="fruit-sort-fresh-btn"
-              className="w-full py-3 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-bold text-sm cursor-pointer"
+              data-start="true"
+              className="w-full min-h-[46px] rounded-[4px] bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-foreground)] font-display font-bold text-sm cursor-pointer transition-colors"
             >
               挑战新牌局
             </button>
@@ -419,17 +433,17 @@ export function FruitSortOutcomeOverlay({
               type="button"
               onClick={onUndoLast}
               data-testid="fruit-sort-modal-undo-btn"
-              className="w-full py-2.5 rounded-xl bg-blue-50 hover:bg-blue-100 border border-blue-200 text-blue-700 font-bold text-xs cursor-pointer"
+              className="w-full min-h-[42px] rounded-[4px] bg-white/[0.06] hover:bg-white/[0.12] border border-white/16 text-[#EAF1FC] font-semibold text-xs cursor-pointer transition-colors"
             >
               撤回上一步
             </button>
           )}
 
-          <div className="grid grid-cols-2 gap-2">
+          <div className="grid grid-cols-2 gap-2.5">
             <button
               type="button"
               onClick={onRetrySameDeal}
-              className="py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 border border-slate-300 text-slate-800 font-semibold text-xs cursor-pointer"
+              className="min-h-[42px] rounded-[4px] bg-white/[0.06] hover:bg-white/[0.12] border border-white/16 text-[#EAF1FC] font-semibold text-xs cursor-pointer transition-colors"
             >
               重开本局
             </button>
@@ -437,7 +451,7 @@ export function FruitSortOutcomeOverlay({
               type="button"
               onClick={onFinishToResults}
               data-testid="fruit-sort-finish-btn"
-              className="py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 border border-slate-300 text-slate-800 font-semibold text-xs cursor-pointer"
+              className="min-h-[42px] rounded-[4px] bg-white/[0.06] hover:bg-white/[0.12] border border-white/16 text-[#EAF1FC] font-semibold text-xs cursor-pointer transition-colors"
             >
               查看战绩结算
             </button>

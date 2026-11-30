@@ -4,6 +4,7 @@ import {
   generateFreshSheepMapCode,
   getDefaultSheepRules,
   migrateSheepRules,
+  normalizeLevel2CardCount,
   SHEEP_RULE_FIELDS,
   SHEEP_RULE_GROUPS,
   SHEEP_RULES_VERSION,
@@ -15,9 +16,9 @@ import type { SheepMatchRules, SheepMatchWorld } from './types';
 export const sheepMatchGame: GameDefinition<SheepMatchRules, SheepMatchWorld> = {
   id: 'sheep-match',
   name: '咩了个咩',
-  subtitle: '水果三合一卡牌消除 · 第一关轻松热身 · 第二关地狱难度',
+  subtitle: '水果三合一卡牌消除 · 第一关轻松热身 · 第二关自定义牌量地狱挑战',
   description:
-    '经典多层叠牌三合一消除挑战！点击未被上层遮挡的简约水果卡牌送入 7 格木栅栏卡槽，凑齐 3 张相同水果自动消除。第一关轻松热身，第二关重现多叠层＋左右盲盒堆的地狱难度，支持每局各 1 次的移出、撤回、洗牌道具以及可随时暂停的 AI 代打。',
+    '经典多层叠牌三合一消除挑战！点击未被上层遮挡的简约水果卡牌送入 7 格木栅栏卡槽，凑齐 3 张相同水果自动消除。第一关轻松热身，第二关支持自定义 100–1000 张卡牌（默认 400 张）并采用分批流式生成零卡顿，支持移出、撤回、洗牌与 AI 代打。',
   orientation: 'portrait',
   minPlayers: 1,
   maxPlayers: 1,
@@ -48,6 +49,7 @@ export const sheepMatchGame: GameDefinition<SheepMatchRules, SheepMatchWorld> = 
       : generateFreshSheepMapCode(seed);
     return {
       ...rules,
+      level2CardCount: normalizeLevel2CardCount(rules.level2CardCount),
       mapCode: code,
     };
   },

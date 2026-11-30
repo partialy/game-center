@@ -350,71 +350,100 @@ export function ArrowSwordHud({
         </div>
       )}
 
-      {/* 胜负结算弹窗 */}
+      {/* 胜负结算界面（游戏原生开放式暗色结算布局） */}
       {hasOutcomeModal && world && (
         <div
           role="dialog"
           aria-modal="true"
           aria-label={world.outcome === 'victory' ? '闯关胜利' : '挑战失败'}
           data-testid="arrow-outcome-modal"
-          className="pointer-events-auto fixed inset-0 z-30 bg-black/75 flex items-center justify-center p-4"
+          className="game-settings-shell pointer-events-auto fixed inset-0 z-30 flex items-center justify-center p-4 select-none"
+          style={{
+            backgroundColor: 'rgba(8, 12, 22, 0.90)',
+            backgroundImage:
+              world.outcome === 'victory'
+                ? 'radial-gradient(ellipse 65% 48% at 50% 18%, rgba(245, 165, 36, 0.22), transparent 68%)'
+                : 'radial-gradient(ellipse 65% 48% at 50% 18%, rgba(244, 63, 94, 0.20), transparent 68%)',
+          }}
         >
-          <div className="w-full max-w-[390px] rounded-2xl bg-[#121723] border border-[#C8A468]/50 shadow-2xl p-5 space-y-4 text-center">
-            <div className="space-y-1.5">
-              <div className="inline-flex items-center justify-center w-12 h-12 rounded-xl bg-[#F59E0B]/15 border border-[#F59E0B]/40 mx-auto">
+          <div className="w-full max-w-[420px] space-y-6">
+            <div
+              className="py-4 px-4 rounded-[4px] border-y border-white/14 flex items-center gap-4"
+              style={{
+                backgroundImage:
+                  world.outcome === 'victory'
+                    ? 'linear-gradient(90deg, rgba(245, 165, 36, 0.22) 0%, rgba(16, 24, 40, 0.5) 65%, transparent 100%)'
+                    : 'linear-gradient(90deg, rgba(244, 63, 94, 0.22) 0%, rgba(16, 24, 40, 0.5) 65%, transparent 100%)',
+              }}
+            >
+              <div
+                className="w-12 h-12 rounded-[4px] flex items-center justify-center shrink-0 border border-white/18"
+                style={{
+                  backgroundColor:
+                    world.outcome === 'victory'
+                      ? 'rgba(245, 165, 36, 0.18)'
+                      : 'rgba(244, 63, 94, 0.18)',
+                }}
+              >
                 {world.outcome === 'victory' ? (
                   <Trophy className="w-6 h-6 text-[#FDE68A]" aria-hidden="true" />
                 ) : (
                   <Swords className="w-6 h-6 text-[#FB7185]" aria-hidden="true" />
                 )}
               </div>
-              <h2 className="font-display text-2xl font-extrabold text-white">
-                {world.outcome === 'victory' ? '箭桥征途凯旋！' : '力竭止步箭桥'}
-              </h2>
-              <p className="text-xs text-[#CBD5E1]">{world.outcomeReason}</p>
+              <div className="min-w-0">
+                <div className="text-[11px] font-semibold tracking-wider text-[#9BB0CE]">
+                  箭箭剑 · 对局结算
+                </div>
+                <h2 className="font-display text-2xl font-extrabold text-white mt-0.5">
+                  {world.outcome === 'victory' ? '箭桥征途凯旋' : '力竭止步箭桥'}
+                </h2>
+                <p className="text-xs text-[#95A7C4] mt-0.5">{world.outcomeReason}</p>
+              </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-2 text-left">
-              <div className="rounded-xl bg-white/5 border border-white/10 px-3 py-2">
-                <div className="text-[11px] text-[#94A3B8]">推进里程</div>
-                <div className="font-mono-num text-lg font-extrabold text-white">
+            <div className="grid grid-cols-2 gap-x-6 gap-y-4 px-1">
+              <div className="pb-2.5 border-b border-white/[0.1]">
+                <div className="text-xs text-[#8396B5]">推进里程</div>
+                <div className="font-mono-num text-xl font-extrabold text-white mt-0.5">
                   {Math.floor(world.distance)}m
                 </div>
               </div>
-              <div className="rounded-xl bg-white/5 border border-white/10 px-3 py-2">
-                <div className="text-[11px] text-[#94A3B8]">最终评分</div>
-                <div className="font-mono-num text-lg font-extrabold text-[#FDE68A]">
+              <div className="pb-2.5 border-b border-white/[0.1]">
+                <div className="text-xs text-[#8396B5]">最终评分</div>
+                <div className="font-mono-num text-xl font-extrabold text-[#FDE68A] mt-0.5">
                   {world.score}
                 </div>
               </div>
-              <div className="rounded-xl bg-white/5 border border-white/10 px-3 py-2">
-                <div className="text-[11px] text-[#94A3B8]">斩杀怪物 / Boss</div>
-                <div className="font-mono-num text-lg font-extrabold text-[#6EE7B7]">
+              <div className="pb-2.5 border-b border-white/[0.1]">
+                <div className="text-xs text-[#8396B5]">斩杀怪物 / Boss</div>
+                <div className="font-mono-num text-xl font-extrabold text-[#6EE7B7] mt-0.5">
                   {world.kills} / {world.bossesDefeated}
                 </div>
               </div>
-              <div className="rounded-xl bg-white/5 border border-white/10 px-3 py-2">
-                <div className="text-[11px] text-[#94A3B8]">达成等级</div>
-                <div className="font-mono-num text-lg font-extrabold text-[#7DD3FC]">
+              <div className="pb-2.5 border-b border-white/[0.1]">
+                <div className="text-xs text-[#8396B5]">达成等级</div>
+                <div className="font-mono-num text-xl font-extrabold text-[#7DD3FC] mt-0.5">
                   Lv.{world.level}
                 </div>
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-2.5 pt-1">
+            <div className="grid grid-cols-2 gap-3 pt-1">
               <button
                 type="button"
                 data-testid="arrow-exit-hub-btn"
                 onClick={onExitToHub}
-                className="min-h-[46px] rounded-xl bg-white/8 hover:bg-white/14 border border-white/14 text-sm font-bold text-[#F3F5F8] cursor-pointer"
+                className="min-h-[44px] rounded-[4px] bg-white/[0.06] hover:bg-white/[0.12] border border-white/16 text-sm font-semibold text-[#EAF1FC] cursor-pointer transition-colors"
               >
                 返回大厅
               </button>
               <button
                 type="button"
                 data-testid="arrow-retry-btn"
+                data-start="true"
                 onClick={onRestart}
-                className="min-h-[46px] rounded-xl bg-[#F5A524] hover:bg-[#FFB63D] text-[#0B0D12] font-display text-sm font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                className="min-h-[44px] rounded-[4px] bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-foreground)] font-display text-sm font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
               >
                 <RotateCcw className="w-4 h-4" aria-hidden="true" />
                 再来一局

@@ -1,13 +1,4 @@
 import { useEffect, useRef, useState } from 'react';
-import { Button } from '@heroui/react';
-import {
-  ArrowLeft,
-  Gamepad2,
-  LogOut,
-  Move,
-  Play,
-  SlidersHorizontal,
-} from 'lucide-react';
 import {
   type BotRuntimeStatus,
   type GameDefinition,
@@ -21,10 +12,10 @@ import { SessionHost } from '../session/sessionHost';
 import { PerfMetricsCollector, type PerfSnapshot } from '../debug/perfMonitor';
 import { useMobileViewport } from '../mobile/MobileViewportContext';
 import { DevPerfOverlay } from './DevPerfOverlay';
+import { GamePauseOverlay } from './GamePauseOverlay';
 import { MobileArenaHud } from './MobileArenaHud';
 import { VirtualControls } from './VirtualControls';
 import { VirtualGamepadAbxy } from './VirtualGamepadAbxy';
-import { AppSlider } from './heroUiHelpers';
 import type { StickmanDuelSession } from '../../games/stickman-duel/simulation/world';
 import type { StickmanTrainingState } from '../../games/stickman-duel/types';
 import { StickmanTrainingConsole } from '../../games/stickman-duel/ui/StickmanTrainingConsole';
@@ -767,12 +758,13 @@ export function GameViewport<TRules = Record<string, unknown>, TWorld = unknown>
             const host = hostRef.current;
             if (!host) return;
             if (isSheepMatch) {
+              const session = host.getSession() as unknown as SheepMatchSession;
+              const level = session.getWorldState().level;
               const pt = resolveCanvasLogicalPoint(
                 e.clientX,
                 e.clientY,
-                canvasCssPointToLogical
+                (cx, cy, cw, ch) => canvasCssPointToLogical(cx, cy, cw, ch, level)
               );
-              const session = host.getSession() as unknown as SheepMatchSession;
               session.setHoverLogicalPoint(pt?.x ?? null, pt?.y ?? null);
               setSheepHoveringTile(session.getWorldState().hoverTileId !== null);
             } else if (isFruitSort) {
@@ -806,13 +798,14 @@ export function GameViewport<TRules = Record<string, unknown>, TWorld = unknown>
             const host = hostRef.current;
             if (!host) return;
             if (isSheepMatch) {
+              const session = host.getSession() as unknown as SheepMatchSession;
+              const level = session.getWorldState().level;
               const pt = resolveCanvasLogicalPoint(
                 e.clientX,
                 e.clientY,
-                canvasCssPointToLogical
+                (cx, cy, cw, ch) => canvasCssPointToLogical(cx, cy, cw, ch, level)
               );
               if (!pt) return;
-              const session = host.getSession() as unknown as SheepMatchSession;
               if (session.clickAtLogical(pt.x, pt.y)) {
                 setSheepWorld({ ...session.getWorldState() });
                 setSheepHoveringTile(false);
@@ -1013,188 +1006,78 @@ export function GameViewport<TRules = Record<string, unknown>, TWorld = unknown>
           />
         )}
 
-        {/* 回合开战 3-2-1 倒数层（零 backdrop-blur） */}
+        {/* 回合开战 3-2-1 倒数层（零 backdrop-blur，游戏原生战术横幅） */}
         {!paused && hud?.phase === 'countdown' && (
           <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-            <div className="px-10 py-6 rounded-2xl bg-[#0B0D12]/90 border border-white/15 text-center shadow-2xl">
-              <div className="text-xs font-semibold text-[#94A0B8] tracking-wide">
+            <div className="px-10 py-5 rounded-[4px] bg-[#0B101C]/92 border-y border-white/18 text-center shadow-2xl min-w-[260px]">
+              <div className="text-xs font-semibold text-[#95A7C4] tracking-wider">
                 第 {hud.roundNumber} 回合 · 准备开战
               </div>
-              <div className="font-display text-6xl font-extrabold font-mono-num text-[#F5A524] mt-1 leading-none">
+              <div className="font-display text-6xl font-extrabold font-mono-num text-[var(--accent)] mt-1 leading-none">
                 {Math.max(1, Math.ceil(hud.countdownSeconds))}
               </div>
             </div>
           </div>
         )}
 
-        {/* 回合结束结算横幅 */}
+        {/* 回合结束结算横幅（游戏原生暗色细线横幅，零网页圆角盒子） */}
         {!paused && hud?.roundBanner && (
           <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-            <div className="px-9 py-6 rounded-2xl bg-[#141822]/95 border border-white/16 text-center shadow-2xl min-w-[300px]">
-              <div className="text-xs font-semibold text-[#94A0B8]">
+            <div
+              className="px-10 py-5 rounded-[4px] bg-[#0B101C]/94 border-y border-white/18 text-center shadow-2xl min-w-[300px]"
+              style={{
+                backgroundImage: `linear-gradient(90deg, transparent 0%, color-mix(in srgb, ${
+                  hud.roundBanner.winnerColor ?? '#64748B'
+                } 18%, transparent) 50%, transparent 100%)`,
+              }}
+            >
+              <div className="text-xs font-semibold text-[#95A7C4] tracking-wider">
                 第 {hud.roundBanner.roundNumber} 回合结束
               </div>
               <div
-                className="font-display text-2xl font-extrabold mt-1"
+                className="font-display text-2xl sm:text-3xl font-extrabold mt-1"
                 style={{
                   color: hud.roundBanner.winnerColor ?? '#F3F5F8',
                 }}
               >
                 {hud.roundBanner.reason}
               </div>
-              <div className="text-xs font-mono-num text-[#94A0B8] mt-2">
+              <div className="text-xs font-mono-num text-[#8A9DB8] mt-2">
                 {Math.max(1, Math.ceil(hud.roundBanner.nextRoundInSeconds))} 秒后进入下一回合
               </div>
             </div>
           </div>
         )}
 
-        {/* 暂停模态框 */}
+        {/* 游戏原生全屏暂停界面 */}
         {paused && !editingFireLayout && (
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-label="已暂停"
-            className="absolute inset-0 z-40 bg-black/68 flex items-center justify-center p-3 sm:p-6"
-          >
-            <div className="w-full max-w-sm max-h-[94%] overflow-y-auto bg-[#141822] border border-white/14 text-[#F3F5F8] rounded-2xl shadow-2xl p-5 sm:p-6 space-y-4">
-              <div className="text-center space-y-1">
-                <h2 className="font-display text-2xl font-extrabold text-white">
-                  {isTrainingMode ? '练习已暂停' : '已暂停'}
-                </h2>
-                <p className="text-xs text-[#94A0B8]">
-                  {pauseReason === 'background'
-                    ? '页面切入后台已自动暂停'
-                    : isTrainingMode
-                    ? '道场模拟与发球机已冻结'
-                    : isSoloPuzzleCanvas
-                    ? '闯关计时与牌面已冻结'
-                    : '计时与战场模拟均已冻结'}
-                </p>
-              </div>
-
-              {hud && (
-                <div
-                  className={`grid ${
-                    hud.players.length === 1 ? 'grid-cols-1' : 'grid-cols-2'
-                  } gap-2 py-2.5 border-y border-white/10`}
-                >
-                  {hud.players.map((p) => (
-                    <div
-                      key={p.slotId}
-                      className="flex items-center justify-between px-3 py-1.5 bg-white/6 rounded-lg"
-                    >
-                      <span className="flex items-center gap-1.5 text-xs font-bold text-[#F3F5F8] truncate">
-                        <span
-                          className="w-2.5 h-2.5 rounded-xs shrink-0"
-                          style={{ backgroundColor: p.colorHex }}
-                        />
-                        {p.displayName}
-                      </span>
-                      <span className="font-mono-num text-base font-extrabold text-white">
-                        {isSoloPuzzleCanvas ? `${p.score}%` : p.score}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              )}
-
-              {!isAiSpectate && !isSoloPuzzleCanvas && !isArrowSword && Boolean(primaryHumanConfig) && (
-                <div className="px-3.5 py-3 bg-[#0E121A] border border-white/10 rounded-xl space-y-3">
-                  {!isMobileOrTablet && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setDesktopVirtualControlsPreview(!desktopVirtualControlsPreview)
-                      }
-                      className={`w-full min-h-[40px] px-3 rounded-xl font-bold text-xs inline-flex items-center justify-center gap-2 cursor-pointer transition-colors ${
-                        desktopVirtualControlsPreview
-                          ? 'bg-[#F5A524] text-[#0B0D12]'
-                          : 'bg-white/8 hover:bg-white/14 text-[#F3F5F8] border border-white/12'
-                      }`}
-                    >
-                      <Gamepad2 className="w-4 h-4" aria-hidden="true" />
-                      {desktopVirtualControlsPreview
-                        ? '关闭触屏按键预览'
-                        : '开启手游触屏按键预览'}
-                    </button>
-                  )}
-
-                  {virtualOverlayActive && (
-                    <AppSlider
-                      label="虚拟按键透明度"
-                      value={virtualControlsOpacity}
-                      min={10}
-                      max={80}
-                      step={5}
-                      unit="%"
-                      onChange={setVirtualControlsOpacity}
-                    />
-                  )}
-
-                  {!isAbxyGamepadGame && !isChromaRunner && virtualOverlayActive && (
-                    <button
-                      type="button"
-                      onClick={() => setEditingFireLayout(true)}
-                      className="w-full min-h-[40px] px-3 rounded-xl bg-white/8 hover:bg-white/14 border border-white/12 text-xs font-semibold text-[#F3F5F8] inline-flex items-center justify-center gap-1.5 cursor-pointer"
-                    >
-                      <Move className="w-3.5 h-3.5 text-[#F5A524]" aria-hidden="true" />
-                      拖动调整开火键位置
-                    </button>
-                  )}
-                </div>
-              )}
-
-              <div className="space-y-2.5">
-                <Button
-                  variant="primary"
-                  size="md"
-                  fullWidth
-                  onPress={handleResume}
-                  className="min-h-[46px] font-extrabold !rounded-xl !bg-[#F5A524] !text-[#0B0D12]"
-                >
-                  <Play className="w-4 h-4 fill-current" aria-hidden="true" />
-                  {isSoloPuzzleCanvas
-                    ? '继续闯关（Esc）'
-                    : isChromaRunner
-                    ? '继续跑酷（Esc）'
-                    : isArrowSword
-                    ? '继续征途（Esc）'
-                    : '继续对战（Esc）'}
-                </Button>
-
-                <div className="grid grid-cols-3 gap-2 pt-0.5">
-                  <button
-                    type="button"
-                    data-testid="pause-return-setup-btn"
-                    onClick={onExitToSetup}
-                    className="min-h-[42px] px-2 rounded-xl bg-white/8 hover:bg-white/14 border border-white/12 text-xs font-bold text-[#F3F5F8] inline-flex items-center justify-center gap-1 cursor-pointer"
-                  >
-                    <ArrowLeft className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                    游戏大厅
-                  </button>
-                  <button
-                    type="button"
-                    data-testid="pause-settings-btn"
-                    onClick={onOpenSettingsFromPause}
-                    className="min-h-[42px] px-2 rounded-xl bg-white/8 hover:bg-white/14 border border-white/12 text-xs font-bold text-[#F3F5F8] inline-flex items-center justify-center gap-1 cursor-pointer"
-                  >
-                    <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                    设置
-                  </button>
-                  <button
-                    type="button"
-                    data-testid="pause-exit-lobby-btn"
-                    onClick={onExitToLobby}
-                    className="min-h-[42px] px-2 rounded-xl bg-white/8 hover:bg-white/14 border border-white/12 text-xs font-bold text-[#F3F5F8] inline-flex items-center justify-center gap-1 cursor-pointer"
-                  >
-                    <LogOut className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                    主大厅
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>
+          <GamePauseOverlay
+            gameName={game.name}
+            isTrainingMode={isTrainingMode}
+            isSoloPuzzleCanvas={isSoloPuzzleCanvas}
+            isChromaRunner={isChromaRunner}
+            isArrowSword={isArrowSword}
+            isAiSpectate={isAiSpectate}
+            isMobileOrTablet={isMobileOrTablet}
+            isAbxyGamepadGame={isAbxyGamepadGame}
+            hasPrimaryHuman={Boolean(primaryHumanConfig)}
+            pauseReason={pauseReason}
+            hud={hud}
+            muted={muted}
+            desktopVirtualControlsPreview={desktopVirtualControlsPreview}
+            virtualOverlayActive={virtualOverlayActive}
+            virtualControlsOpacity={virtualControlsOpacity}
+            onToggleMute={handleToggleMute}
+            onToggleDesktopVirtualPreview={() =>
+              setDesktopVirtualControlsPreview(!desktopVirtualControlsPreview)
+            }
+            onChangeVirtualControlsOpacity={setVirtualControlsOpacity}
+            onStartEditingFireLayout={() => setEditingFireLayout(true)}
+            onResume={handleResume}
+            onOpenSettings={onOpenSettingsFromPause}
+            onExitToSetup={onExitToSetup}
+            onExitToLobby={onExitToLobby}
+          />
         )}
       </div>
 
